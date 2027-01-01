@@ -159,8 +159,11 @@ async def audit_nyc_311_history(
         async with httpx.AsyncClient(timeout=15.0) as client:
             response = await client.get(NYC_311_ENDPOINT, params=params, headers=headers)
             response.raise_for_status()
-            rows: list[dict[str, Any]] = response.json()
-    except httpx.HTTPError as exc:
+            rows_raw = response.json()
+            if not isinstance(rows_raw, list):
+                raise ValueError("Unexpected non-list response from NYC 311 Socrata API")
+            rows: list[dict[str, Any]] = rows_raw
+    except (httpx.HTTPError, ValueError) as exc:
         return {
             "status": "error",
             "error": f"NYC 311 Socrata query failed: {exc}",
@@ -169,12 +172,14 @@ async def audit_nyc_311_history(
             "open_count": 0,
             "closed_ratio": 0.0,
             "street_infrastructure_count": 0,
+            "street_closed_count": 0,
             "chronic_issue_detected": False,
             "chronic_assessment": "Unable to reach NYC Open Data 311 right now; proceed with direct filing.",
             "borough": "Unspecified",
             "community_board": "Unspecified",
             "council_district": "Unspecified",
             "council_district_number": "",
+            "incident_zip": "",
             "top_complaint_types": [],
             "recent_samples": [],
             "query_metadata": {

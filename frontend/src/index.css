@@ -1,21 +1,21 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Space Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-display: "Helvetica Neue", Helvetica, Arial, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "Helvetica Neue", Helvetica, Arial, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
 
-  --color-canvas: #f5f3ee;
+  --color-canvas: #f0efea;
   --color-surface: #ffffff;
-  --color-surface-muted: #edeae2;
-  --color-ink: #14171a;
-  --color-ink-muted: #4a5560;
-  --color-rule: #dbd6cb;
+  --color-surface-muted: #f7f6f2;
+  --color-ink: #111315;
+  --color-ink-muted: #42464d;
+  --color-rule: #d5d2c9;
 
-  --color-signal-red: #d63b24;
-  --color-signal-amber: #d98200;
-  --color-signal-green: #147a53;
-  --color-signal-blue: #004ea8;
+  --color-signal-red: #c81e1e;
+  --color-signal-amber: #b86b00;
+  --color-signal-green: #007a3d;
+  --color-signal-blue: #0052a5;
 }
 
 @layer base {
@@ -23,13 +23,14 @@
     font-family: var(--font-sans);
     background-color: var(--color-canvas);
     color: var(--color-ink);
+    text-rendering: optimizeLegibility;
   }
 
   h1,
   h2,
   h3 {
     font-family: var(--font-display);
-    letter-spacing: -0.02em;
+    letter-spacing: -0.025em;
   }
 }
 
@@ -37,39 +38,53 @@
   0%,
   100% {
     transform: scale(1);
-    opacity: 0.75;
+    opacity: 0.9;
   }
   50% {
-    transform: scale(1.06);
+    transform: scale(1.04);
     opacity: 1;
   }
 }
 
 @keyframes signal-ring {
   0% {
-    transform: scale(0.95);
+    transform: scale(0.96);
     opacity: 0.55;
   }
   100% {
-    transform: scale(1.38);
+    transform: scale(1.32);
     opacity: 0;
   }
 }
 
 .animate-orb-breathe {
-  animation: orb-breathe 2.6s ease-in-out infinite;
+  animation: orb-breathe 2.4s ease-in-out infinite;
 }
 
 .animate-signal-ring {
   animation: signal-ring 1.7s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .animate-orb-breathe,
+  .animate-signal-ring {
+    animation: none;
+  }
+}
+
+/* Vignelli / NYC MTA Signage Plaque */
 .civic-card {
   background-color: var(--color-surface);
   border: 1px solid var(--color-rule);
-  box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04), 0 8px 24px -16px rgba(20, 23, 26, 0.12);
+  border-top: 3px solid var(--color-ink);
+  box-shadow: 0 1px 0 rgba(17, 19, 21, 0.04);
 }
 
 .mono-code {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums-strict {
+  font-variant-numeric: tabular-nums;
 }

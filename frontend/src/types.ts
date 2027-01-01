@@ -37,6 +37,9 @@ export interface TraceItem {
   status: 'running' | 'done' | 'info' | 'error';
   toolCallId?: string;
   toolName?: string;
+  startedAtMs?: number;
+  durationMs?: number;
+  verified?: boolean;
   args?: Record<string, unknown>;
   response?: Record<string, unknown>;
 }

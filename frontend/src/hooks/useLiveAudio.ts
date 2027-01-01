@@ -235,6 +235,7 @@ export function useLiveAudio() {
             status: 'running',
             toolCallId,
             toolName,
+            startedAtMs: Date.now(),
             args,
           },
         ]);
@@ -248,6 +249,14 @@ export function useLiveAudio() {
         const artifactKind = String(msg.artifact_kind ?? '');
         const response = (msg.response as Record<string, unknown> | undefined) ?? {};
         const summary = summarizeToolResult(toolName, response);
+        const serverDuration =
+          typeof msg.duration_ms === 'number' && Number.isFinite(msg.duration_ms)
+            ? Math.round(msg.duration_ms)
+            : undefined;
+        const verified =
+          typeof msg.verified === 'boolean'
+            ? msg.verified
+            : String(response.status ?? 'ok').toLowerCase() === 'ok';
 
         setTraceEvents((prev) => {
           const idx = prev.findIndex(
@@ -258,10 +267,15 @@ export function useLiveAudio() {
           );
           if (idx >= 0) {
             const copy = [...prev];
+            const elapsed =
+              serverDuration ??
+              (copy[idx].startedAtMs ? Math.max(1, Date.now() - copy[idx].startedAtMs!) : undefined);
             copy[idx] = {
               ...copy[idx],
-              status: 'done',
+              status: verified ? 'done' : 'error',
               detail: summary,
+              durationMs: elapsed,
+              verified,
               response,
             };
             return copy;
@@ -274,9 +288,11 @@ export function useLiveAudio() {
               timestamp,
               title: toolLabel,
               detail: summary,
-              status: 'done',
+              status: verified ? 'done' : 'error',
               toolCallId,
               toolName,
+              durationMs: serverDuration,
+              verified,
               response,
             },
           ];
@@ -655,6 +671,16 @@ export function useLiveAudio() {
             } catch {
               // Skip malformed chunk
             }
+          }
+        }
+        buffer += decoder.decode();
+        const trailing = buffer.trim();
+        if (trailing) {
+          try {
+            const evt = JSON.parse(trailing) as Record<string, unknown>;
+            handleServerJsonEvent(evt);
+          } catch {
+            // Skip malformed trailing chunk
           }
         }
       } catch (err) {

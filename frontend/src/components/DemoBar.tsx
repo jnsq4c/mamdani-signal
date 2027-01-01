@@ -51,10 +51,20 @@ interface DemoBarProps {
   onSelectScenario: (scenarioId: string) => void;
 }
 
+const ROUTE_BULLET: Record<
+  DemoScenario['mobility_profile'],
+  { code: string; bg: string; label: string }
+> = {
+  wheelchair: { code: '14', bg: 'bg-[#0052A5]', label: 'Wheelchair' },
+  cyclist: { code: 'BK', bg: 'bg-[#007A3D]', label: 'Cyclist' },
+  stroller: { code: '125', bg: 'bg-[#B86B00]', label: 'Stroller' },
+  pedestrian: { code: 'NY', bg: 'bg-[#111315]', label: 'Pedestrian' },
+};
+
 function MobilityIcon({ profile }: { profile: DemoScenario['mobility_profile'] }) {
-  if (profile === 'wheelchair') return <Accessibility className="h-4 w-4 text-[#004EA8]" />;
-  if (profile === 'cyclist') return <Bike className="h-4 w-4 text-[#147A53]" />;
-  return <Baby className="h-4 w-4 text-[#D98200]" />;
+  if (profile === 'wheelchair') return <Accessibility className="h-3.5 w-3.5 shrink-0" />;
+  if (profile === 'cyclist') return <Bike className="h-3.5 w-3.5 shrink-0" />;
+  return <Baby className="h-3.5 w-3.5 shrink-0" />;
 }
 
 export function DemoBar({
@@ -67,34 +77,35 @@ export function DemoBar({
   return (
     <section
       aria-label="1-Click Simulate Field Walk Demo Mode"
-      className="civic-card rounded-2xl p-4 sm:p-5"
+      className="civic-card rounded-sm p-3.5 sm:p-4"
     >
-      <div className="mb-3 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="mono-code rounded bg-[#14171A] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-white">
-              1-Click Judge Demo
-            </span>
-            <h2 className="text-base font-semibold text-[#14171A] sm:text-lg">
-              Simulate Field Walk
-            </h2>
-          </div>
-          <p className="mt-0.5 text-xs text-[#4A5560] sm:text-sm">
-            Trigger the live Gemini + Google ADK pipeline (Maps detour, live NYC 311 audit, and
-            escalation brief) without mic or GPS permissions.
-          </p>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#D5D2C9] pb-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="mono-code inline-flex items-center bg-[#111315] px-2 py-0.5 text-[11px] font-bold uppercase tracking-[0.08em] text-white">
+            1-Click Demo
+          </span>
+          <h2 className="text-sm font-bold tracking-[-0.015em] text-[#111315] sm:text-base">
+            Simulate Field Walk
+          </h2>
+          <span className="hidden text-xs text-[#42464D] md:inline">
+            — Live Maps detour, NYC 311 audit &amp; escalation brief without mic or GPS
+          </span>
         </div>
 
-        <div className="mono-code inline-flex items-center gap-1.5 self-start rounded-full border border-[#DBD6CB] bg-[#F5F3EE] px-2.5 py-1 text-[11px] text-[#4A5560] sm:self-center">
-          <Radio className={`h-3.5 w-3.5 ${wsConnected ? 'text-[#147A53]' : 'text-[#004EA8]'}`} />
-          {wsConnected ? 'Injects into Live Voice Stream' : 'Streams Live ADK Run'}
+        <div className="mono-code inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-[#D5D2C9] bg-[#F7F6F2] px-2.5 py-1 text-[11px] font-semibold text-[#111315]">
+          <Radio
+            className={`h-3.5 w-3.5 shrink-0 ${wsConnected ? 'text-[#007A3D]' : 'text-[#0052A5]'}`}
+          />
+          <span>{wsConnected ? 'Live Voice Stream' : 'Streams Live ADK Run'}</span>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-3 md:gap-2.5">
         {scenarios.map((scenario) => {
           const isActive = activeScenarioId === scenario.id;
           const isLoading = demoRunning && isActive;
+          const bullet = ROUTE_BULLET[scenario.mobility_profile] ?? ROUTE_BULLET.pedestrian;
+
           return (
             <button
               key={scenario.id}
@@ -102,25 +113,34 @@ export function DemoBar({
               type="button"
               disabled={demoRunning}
               onClick={() => onSelectScenario(scenario.id)}
-              className={`group flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#004EA8] ${
+              className={`group flex min-h-[60px] items-center justify-between gap-3 rounded-sm border px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0052A5] md:flex-col md:items-stretch md:justify-between md:p-3 ${
                 isActive
-                  ? 'border-[#14171A] bg-[#F5F3EE] shadow-xs'
-                  : 'border-[#DBD6CB] bg-white hover:border-[#14171A]/50 hover:bg-[#FAF8F4]'
+                  ? 'border-[#111315] bg-[#F0EFEA] ring-1 ring-[#111315]'
+                  : 'border-[#D5D2C9] bg-white hover:border-[#111315] hover:bg-[#F7F6F2]'
               } disabled:cursor-wait disabled:opacity-75`}
             >
-              <div>
+              <div className="flex min-w-0 items-center gap-2.5 md:flex-col md:items-stretch md:gap-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4A5560]">
-                    <MobilityIcon profile={scenario.mobility_profile} />
-                    <span className="capitalize">{scenario.mobility_profile}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{scenario.borough}</span>
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={`mono-code inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white ${bullet.bg}`}
+                    >
+                      {bullet.code}
+                    </span>
+                    <span className="hidden items-center gap-1 text-xs font-semibold text-[#42464D] md:inline-flex">
+                      <MobilityIcon profile={scenario.mobility_profile} />
+                      <span>{bullet.label}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{scenario.borough}</span>
+                    </span>
+                  </div>
+
                   <span
-                    className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                    className={`hidden h-7 w-7 shrink-0 items-center justify-center rounded-full border transition-colors md:inline-flex ${
                       isActive
-                        ? 'border-[#14171A] bg-[#14171A] text-white'
-                        : 'border-[#DBD6CB] bg-[#F5F3EE] text-[#14171A] group-hover:bg-[#14171A] group-hover:text-white'
+                        ? 'border-[#111315] bg-[#111315] text-white'
+                        : 'border-[#D5D2C9] bg-[#F7F6F2] text-[#111315] group-hover:border-[#111315] group-hover:bg-[#111315] group-hover:text-white'
                     }`}
                   >
                     {isLoading ? (
@@ -131,12 +151,39 @@ export function DemoBar({
                   </span>
                 </div>
 
-                <div className="mt-2 font-semibold text-[#14171A]">{scenario.title}</div>
-                <div className="text-xs font-medium text-[#D63B24]">{scenario.subtitle}</div>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold leading-snug text-[#111315]">
+                    {scenario.title}
+                  </div>
+                  <div className="text-xs font-semibold leading-snug text-[#C81E1E]">
+                    {scenario.subtitle}
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-medium text-[#42464D] md:hidden">
+                    {bullet.label} · {scenario.borough}
+                  </div>
+                </div>
               </div>
 
-              <div className="mono-code mt-2.5 text-[11px] text-[#4A5560]">
-                {scenario.latitude.toFixed(4)}, {scenario.longitude.toFixed(4)}
+              <div className="flex shrink-0 items-center justify-between gap-2 md:mt-2 md:border-t md:border-[#ECEAE2] md:pt-2">
+                <span className="mono-code hidden text-[11px] font-medium text-[#42464D] md:inline">
+                  {scenario.latitude.toFixed(4)}, {scenario.longitude.toFixed(4)}
+                </span>
+                <span
+                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors md:hidden ${
+                    isActive
+                      ? 'border-[#111315] bg-[#111315] text-white'
+                      : 'border-[#D5D2C9] bg-[#F7F6F2] text-[#111315] group-hover:border-[#111315] group-hover:bg-[#111315] group-hover:text-white'
+                  }`}
+                >
+                  {isLoading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5 translate-x-[1px]" />
+                  )}
+                </span>
+                <span className="mono-code hidden text-[10px] font-bold uppercase tracking-wider text-[#111315] group-hover:underline md:inline">
+                  {isLoading ? 'Running…' : 'Run Walk'}
+                </span>
               </div>
             </button>
           );

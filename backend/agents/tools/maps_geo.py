@@ -330,6 +330,7 @@ async def geocode_and_compute_detour(
     if api_key:
         try:
             async with httpx.AsyncClient(timeout=12.0) as client:
+                geo: dict[str, Any] | None = None
                 if not coord_match:
                     geo = await _geocode_with_google(client, api_key, location_query)
                     if geo:
@@ -361,8 +362,9 @@ async def geocode_and_compute_detour(
                     detour_distance_m = route["distance_meters"]
                     detour_duration_min = route["duration_minutes"]
                     bypass_lat, bypass_lng = dest_lat, dest_lng
-                mode = "google_maps_api"
-        except httpx.HTTPError:
+                if geo or (route and route["steps"]):
+                    mode = "google_maps_api"
+        except (httpx.HTTPError, ValueError):
             mode = "nyc_local_fallback"
 
     detour_url, pin_url = _build_maps_urls(

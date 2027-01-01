@@ -31,7 +31,7 @@ flowchart LR
 ```text
 mamdani-signal/
 ├── backend/
-│   ├── main.py                     # FastAPI server: /ws/live/{session_id} (ADK run_live) + POST /api/demo/{scenario_id}
+│   ├── main.py                     # FastAPI server: /ws/live/{session_id} (ADK run_live) + POST /api/demo/{scenario_id} + /health
 │   ├── agents/
 │   │   ├── __init__.py
 │   │   ├── coordinator.py          # Root ADK Agent (Gemini Live API) + unary demo agent with 911 safety triage
@@ -40,24 +40,29 @@ mamdani-signal/
 │   │       ├── nyc_311.py          # Async Socrata API client for NYC 311 (erm2-nwe9.json)
 │   │       ├── maps_geo.py         # Google Maps Geocoding + accessible walking detour Routes API
 │   │       └── escalation.py       # Pydantic-validated 311 Intake Packet & civic escalation brief generator
-│   ├── tests/
-│   │   └── test_tools.py           # Unit & live integration tests for 311, Maps, and Escalation tools
+│   ├── tests/                      # 30 pytest unit, live Socrata, WebSocket, 911 triage & Demo Mode contract tests
 │   ├── requirements.txt
 │   └── .env.example
 ├── frontend/
 │   ├── public/
+│   │   ├── favicon.svg             # NYC civic signal favicon (+ favicon.ico)
 │   │   └── pcm-processor.js        # AudioWorklet for 16kHz 16-bit PCM mic capture
 │   ├── src/
 │   │   ├── hooks/
 │   │   │   └── useLiveAudio.ts     # WebSocket client: 16kHz PCM upload, 24kHz PCM playback, live JSON trace
 │   │   ├── components/
 │   │   │   ├── VoiceOrb.tsx        # Mic/camera controls + live speaking/listening/interrupted state
-│   │   │   ├── AgentTrace.tsx      # Real-time streaming log of ADK tool calls and verification steps
+│   │   │   ├── AgentTrace.tsx      # Real-time streaming log of ADK tool calls, timings, and verification badges
 │   │   │   ├── BriefCard.tsx       # Live-updating 311 Intake Packet, Chronic Audit, Detour link, Escalation Brief
 │   │   │   └── DemoBar.tsx         # 1-Click "Simulate Field Walk" buttons for judges
+│   │   ├── utils/
+│   │   │   └── inlineText.tsx      # Shared inline typography formatter for transcripts & municipal letters
 │   │   ├── App.tsx
 │   │   └── main.tsx
 │   └── package.json
+├── docs/
+│   ├── DESIGN_PRINCIPLES.md        # NYC Wayfinding (Vignelli / MTA) design system & 5-dimension craft rubric
+│   └── AUDIT_REPORT.md             # Consolidated Functional QA, Browser Usability & Design Taste sign-off
 ├── .gitignore
 └── README.md
 ```

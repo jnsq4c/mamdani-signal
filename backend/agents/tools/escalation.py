@@ -8,6 +8,7 @@ District, NYC DOT / MOPD, and the NYC Mayor's Office.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import re
 from typing import Any, Literal
 import uuid
 
@@ -97,10 +98,21 @@ HAZARD_ROUTING_MAP: list[tuple[tuple[str, ...], str, str, str, str]] = [
 LIFE_SAFETY_KEYWORDS = (
     "downed wire",
     "live wire",
+    "downed power line",
+    "sparking power line",
+    "sparking wire",
+    "power line down",
     "gas leak",
     "smell gas",
-    "fire",
+    "smelling gas",
+    "gas odor",
+    "odor of gas",
     "flames",
+    "active fire",
+    "on fire",
+    "active smoke",
+    "heavy smoke",
+    "thick smoke",
     "collapse",
     "collapsed on",
     "bleeding",
@@ -110,6 +122,16 @@ LIFE_SAFETY_KEYWORDS = (
     "medical emergency",
     "explosion",
     "sinkhole opening",
+    "opening sinkhole",
+)
+
+LIFE_SAFETY_PATTERNS = (
+    re.compile(r"\bsmell(?:s|ing)?\b.{0,20}\bgas\b"),
+    re.compile(r"\bgas\b.{0,15}\b(?:leak|odor|smell)\b"),
+    re.compile(r"\bdowned\b.{0,15}\b(?:wire|wires|line|lines)\b"),
+    re.compile(r"\bsparking\b.{0,15}\b(?:wire|wires|line|lines|pole|transformer|manhole)\b"),
+    re.compile(r"\bfire\b(?!\s+(?:hydrant|escape|station|house|lane|department|truck|alarm\s+box))"),
+    re.compile(r"\bsmoke\b(?!\s+(?:shop|free|detector))"),
 )
 
 
@@ -128,7 +150,9 @@ def _classify_hazard(hazard_type: str, description: str) -> tuple[str, str, str,
 
 def _has_life_safety_trigger(hazard_type: str, description: str) -> bool:
     haystack = f"{hazard_type} {description}".lower()
-    return any(kw in haystack for kw in LIFE_SAFETY_KEYWORDS)
+    if any(kw in haystack for kw in LIFE_SAFETY_KEYWORDS):
+        return True
+    return any(pattern.search(haystack) for pattern in LIFE_SAFETY_PATTERNS)
 
 
 def generate_civic_escalation_packet(

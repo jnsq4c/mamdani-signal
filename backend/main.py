@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import os
+import time
 from typing import Any
 import uuid
 
@@ -235,6 +236,34 @@ def _extract_adk_events_payloads(event: Any) -> tuple[list[bytes], list[dict[str
     return audio_chunks, json_messages
 
 
+def _annotate_tool_timings(
+    messages: list[dict[str, Any]],
+    tool_start_times: dict[str, float],
+) -> None:
+    """Attach server-measured duration_ms and verified flag to tool_result events."""
+    now = time.perf_counter()
+    for msg in messages:
+        msg_type = msg.get("type")
+        if msg_type == "tool_call":
+            key = str(msg.get("tool_call_id") or msg.get("tool_name") or "")
+            if key:
+                tool_start_times[key] = now
+            tool_name = str(msg.get("tool_name") or "")
+            if tool_name:
+                tool_start_times[f"name:{tool_name}"] = now
+        elif msg_type == "tool_result":
+            key = str(msg.get("tool_call_id") or "")
+            tool_name = str(msg.get("tool_name") or "")
+            started = tool_start_times.pop(key, None) if key else None
+            if started is None and tool_name:
+                started = tool_start_times.pop(f"name:{tool_name}", None)
+            if started is not None:
+                msg["duration_ms"] = max(1, int(round((now - started) * 1000)))
+            resp = msg.get("response")
+            msg["verified"] = not (isinstance(resp, dict) and resp.get("status") == "error")
+
+
+@app.get("/health")
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     return {
@@ -321,6 +350,7 @@ async def run_demo_scenario(
 
     if stream:
         async def ndjson_generator():
+            tool_start_times: dict[str, float] = {}
             yield json.dumps(started_event) + "\n"
             try:
                 async for event in demo_runner.run_async(
@@ -329,6 +359,7 @@ async def run_demo_scenario(
                     new_message=user_content,
                 ):
                     _, messages = _extract_adk_events_payloads(event)
+                    _annotate_tool_timings(messages, tool_start_times)
                     for msg in messages:
                         if msg["type"] in {"tool_call", "tool_result", "agent_text", "error"}:
                             yield json.dumps(msg, default=str) + "\n"
@@ -348,6 +379,7 @@ async def run_demo_scenario(
         return StreamingResponse(ndjson_generator(), media_type="application/x-ndjson")
 
     trace_events: list[dict[str, Any]] = [started_event]
+    tool_start_times: dict[str, float] = {}
     artifacts: dict[str, Any] = {
         "detour": None,
         "audit_311": None,
@@ -362,6 +394,7 @@ async def run_demo_scenario(
             new_message=user_content,
         ):
             _, messages = _extract_adk_events_payloads(event)
+            _annotate_tool_timings(messages, tool_start_times)
             for msg in messages:
                 msg_type = msg["type"]
                 if msg_type in {"tool_call", "tool_result", "error"}:
@@ -517,7 +550,10 @@ async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
                     b64_data = str(payload.get("data") or "")
                     mime_type = str(payload.get("mime_type") or "image/jpeg")
                     if b64_data:
-                        image_bytes = base64.b64decode(b64_data)
+                        try:
+                            image_bytes = base64.b64decode(b64_data)
+                        except ValueError:
+                            continue
                         live_request_queue.send_realtime(
                             types.Blob(mime_type=mime_type, data=image_bytes)
                         )
@@ -525,8 +561,13 @@ async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
                     lat = payload.get("latitude")
                     lng = payload.get("longitude")
                     if lat is not None and lng is not None:
+                        try:
+                            lat_f = float(lat)
+                            lng_f = float(lng)
+                        except (TypeError, ValueError):
+                            continue
                         gps_note = (
-                            f"[Resident GPS Update] Current coordinates: {float(lat):.6f}, {float(lng):.6f}. "
+                            f"[Resident GPS Update] Current coordinates: {lat_f:.6f}, {lng_f:.6f}. "
                             "Use these coordinates if the resident describes a hazard right here."
                         )
                         live_request_queue.send_content(
@@ -540,6 +581,7 @@ async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
             live_request_queue.close()
 
     async def downstream_adk_to_client() -> None:
+        tool_start_times: dict[str, float] = {}
         try:
             async for event in live_runner.run_live(
                 user_id=user_id,
@@ -548,6 +590,7 @@ async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
                 run_config=run_config,
             ):
                 audio_chunks, json_messages = _extract_adk_events_payloads(event)
+                _annotate_tool_timings(json_messages, tool_start_times)
                 for chunk in audio_chunks:
                     await websocket.send_bytes(chunk)
                 for msg in json_messages:
@@ -562,6 +605,8 @@ async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
                         return
         except WebSocketDisconnect:
             logger.info("Client closed during downstream stream session=%s", session_id)
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             logger.exception("Downstream run_live error session=%s", session_id)
             try:
@@ -578,10 +623,27 @@ async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
             except Exception:
                 pass
 
+    upstream_task = asyncio.create_task(upstream_client_to_adk(), name=f"ws-upstream-{session_id}")
+    downstream_task = asyncio.create_task(downstream_adk_to_client(), name=f"ws-downstream-{session_id}")
     try:
-        await asyncio.gather(
-            upstream_client_to_adk(),
-            downstream_adk_to_client(),
+        done, pending = await asyncio.wait(
+            {upstream_task, downstream_task},
+            return_when=asyncio.FIRST_COMPLETED,
         )
+        if upstream_task in done and downstream_task in pending:
+            # Client disconnected: close ADK queue, give downstream one turn to exit cleanly,
+            # then cancel immediately since the client WebSocket is already closed.
+            live_request_queue.close()
+            await asyncio.sleep(0)
+            if not downstream_task.done():
+                downstream_task.cancel()
+            await asyncio.gather(downstream_task, return_exceptions=True)
+        elif downstream_task in done and upstream_task in pending:
+            # Downstream finished first: keep upstream open until client disconnects
+            await upstream_task
     finally:
         live_request_queue.close()
+        for task in (upstream_task, downstream_task):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(upstream_task, downstream_task, return_exceptions=True)
