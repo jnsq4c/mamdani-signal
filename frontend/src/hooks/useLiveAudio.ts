@@ -191,7 +191,7 @@ export function useLiveAudio() {
             type: 'session',
             timestamp,
             title: 'Gemini Live Session Connected',
-            detail: `Model: ${String(msg.model ?? 'gemini-live-1')} · Bidirectional 16kHz/24kHz PCM ready`,
+            detail: `Model: ${String(msg.model ?? 'gemini-4-live')} · Bidirectional 16kHz/24kHz PCM ready`,
             status: 'info',
           },
         ]);

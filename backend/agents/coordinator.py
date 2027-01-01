@@ -18,8 +18,8 @@ from agents.tools.escalation import generate_civic_escalation_packet
 from agents.tools.maps_geo import geocode_and_compute_detour
 from agents.tools.nyc_311 import audit_nyc_311_history
 
-DEFAULT_LIVE_MODEL = "gemini-live-1"
-DEFAULT_DEMO_MODEL = "gemini-2.5-flash"
+DEFAULT_LIVE_MODEL = "gemini-4-live"
+DEFAULT_DEMO_MODEL = "gemini-3.5-flash-lite"
 
 COORDINATOR_INSTRUCTION = """You are Mamdani Signal, a voice-first New York City civic field agent helping residents — especially wheelchair users, parents with strollers, cyclists, and pedestrians — navigate around and escalate street-level accessibility and infrastructure hazards in real time.
 

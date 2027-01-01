@@ -17,7 +17,7 @@ Instead of a passive map dashboard or a multi-page 311 web form, residents speak
 ```mermaid
 flowchart LR
     U["NYC Resident / Judge<br/>(Mic 16kHz PCM, Camera JPEG, GPS,<br/>or 1-Click Demo Bar)"] -->|"WS /ws/live/{session_id}<br/>or POST /api/demo/{scenario_id}"| API["FastAPI Backend<br/>(backend/main.py)"]
-    API -->|"LiveRequestQueue<br/>Runner.run_live()"| COORD["ADK Coordinator Agent<br/>(Gemini Live API: gemini-live-1)"]
+    API -->|"LiveRequestQueue<br/>Runner.run_live()"| COORD["ADK Coordinator Agent<br/>(Gemini Live API: gemini-4-live)"]
     COORD -->|"Tool 1"| GEO["maps_geo.py<br/>Google Maps Geocoding & Routes"]
     COORD -->|"Tool 2"| NYC["nyc_311.py<br/>NYC Open Data 311 (erm2-nwe9)"]
     COORD -->|"Tool 3"| ESC["escalation.py<br/>311 Intake Packet & Escalation Brief"]
