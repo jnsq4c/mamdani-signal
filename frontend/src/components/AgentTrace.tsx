@@ -40,11 +40,11 @@ export function AgentTrace({ events }: AgentTraceProps) {
         <div className="border border-dashed border-[#D5D2C9] bg-[#F7F6F2] px-4 py-5 text-center">
           <Activity className="mx-auto h-5 w-5 text-[#42464D]" />
           <p className="mt-2 text-xs font-bold text-[#111315]">
-            Google ADK Tool Orchestration Ready
+            Parallel Google ADK Orchestration Ready
           </p>
           <p className="mt-1 text-xs leading-relaxed text-[#42464D]">
-            Geocoding, live NYC 311 Socrata queries, and escalation brief compilation stream here in
-            real time.
+            Concurrent detour geocoding, filtered NYC 311 Socrata queries, and grounded civic brief
+            compilation stream here in real time.
           </p>
         </div>
       ) : (
@@ -58,7 +58,7 @@ export function AgentTrace({ events }: AgentTraceProps) {
                 <div className="flex items-start gap-2.5">
                   <div className="mt-0.5 shrink-0">
                     {item.status === 'running' ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-[#B86B00]" />
+                      <Loader2 className="h-4 w-4 animate-spin text-[#9A5700]" />
                     ) : item.status === 'done' ? (
                       <CheckCircle2 className="h-4 w-4 text-[#007A3D]" />
                     ) : item.status === 'error' ? (
@@ -69,16 +69,26 @@ export function AgentTrace({ events }: AgentTraceProps) {
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    {/* Single-row title + right-aligned non-wrapping telemetry cluster */}
-                    <div className="flex items-start justify-between gap-2">
+                    {/* Wraps cleanly on 375px mobile & narrow desktop columns so titles never crush */}
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                       <span className="min-w-0 text-xs font-bold leading-snug text-[#111315]">
                         {item.title}
                       </span>
 
-                      <div className="mono-code flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+                      <div className="mono-code flex flex-wrap items-center gap-1 whitespace-nowrap">
+                        {item.parallel && (
+                          <span className="rounded-sm bg-[#EBF3FB] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#0052A5]">
+                            Parallel
+                          </span>
+                        )}
                         {item.type === 'tool' && item.status === 'done' && item.verified && (
                           <span className="rounded-sm bg-[#EBF7F0] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#006130]">
                             Verified
+                          </span>
+                        )}
+                        {item.type === 'tool' && item.status === 'done' && item.fallback && (
+                          <span className="rounded-sm bg-[#FEF7E6] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#7A4400]">
+                            Street Grid
                           </span>
                         )}
                         {typeof item.durationMs === 'number' && (

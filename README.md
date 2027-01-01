@@ -1,14 +1,14 @@
 # Mamdani Signal
 
-**Voice-First NYC Civic Field Agent** — a solo entry for the **"Build the future with the Gemini API"** New Year Virtual Hackathon (Focus Area: *Communities and Daily Life*).
+**Voice-First Multimodal NYC Civic Field Agent** — a solo entry for the **"Build the future with the Gemini API"** New Year Virtual Hackathon (Focus Area: *Communities and Daily Life*).
 
 Mamdani Signal is a mobile-first, hands-free multimodal field agent built for New York City residents — wheelchair users, cyclists, pedestrians, and parents with strollers — to navigate around and escalate street-level accessibility and infrastructure hazards in real time.
 
-Instead of a passive map dashboard or a multi-page 311 web form, residents speak naturally (with optional live camera frames and GPS) while standing at a hazard. The **Gemini Live API** voice coordinator converses with them in real time with barge-in interruption support and immediate **911 life-safety triage**, while **Google ADK** tools execute in parallel to:
+Instead of a passive map dashboard or a multi-page 311 form, residents speak naturally while pointing their camera at a hazard (or tap a **1-Click Live Field Walk** with zero mic/GPS permissions required). The **Gemini Live API** (`gemini-4-live`) inspects the live street-corner JPEG frame, speaks back in real time over 24kHz PCM audio with instant mid-sentence **barge-in rerouting**, enforces a **deterministic server-side 911 life-safety guardrail**, and dispatches concurrent **Google ADK** civic tools via `asyncio.gather`:
 
-1. **Geocode & Route Accessible Detours** (`maps_geo.py`): Pinpoints the intersection and generates a wheelchair/stroller-aware pedestrian detour via Google Maps Geocoding & Routes APIs (with graceful fallback when running locally without a Maps key).
-2. **Audit Live NYC 311 History** (`nyc_311.py`): Queries NYC Open Data (`erm2-nwe9`) within 150m over the past 90 days to flag chronic, *"closed-but-unfixed"* infrastructure failures and resolve the exact Borough, Community Board, and City Council District.
-3. **Compile Civic Intake & Escalation Briefs** (`escalation.py`): Generates a Pydantic-validated NYC 311 Intake Packet and a formal escalation brief addressed to the local Community Board, City Council Member / District Office, and the NYC Mayor's Office.
+1. **Maps & NYC GIS Accessible Detour** (`maps_geo.py`): Resolves NYC intersections via Google Maps Geocoding & Routes API v2 (or keyless official NYC Open Data GIS / NYC City Planning GeoSearch when no Maps key is set — never silently teleporting across boroughs), and supports `avoid_street` mid-sentence barge-in rerouting.
+2. **Filtered Live NYC 311 Chronic Audit** (`nyc_311.py`): Queries NYC Open Data (`erm2-nwe9`) within 150m over 90 days, strictly excluding unrelated noise, heat/hot water, pest, and homeless outreach calls to surface verifiable street/accessibility tickets with `closed_date`, agency `resolution_description`, and *"closed with no condition observed"* flags — plus exact Borough, Community Board, and City Council District.
+3. **Verified 311 Intake Packet & Grounded Civic Escalation Brief** (`escalation.py`): Compiles a Pydantic-validated NYC 311 Intake Packet with authentic NYPD/DOT/DOB agency taxonomy, live-verified `portal.311.nyc.gov` KA article URLs (`KA-01986`, `KA-02276`, `KA-01980`, `KA-02235`, `KA-01047`), concrete 311 ticket citations, Gemini visual evidence, one-click `mailto:` drafting, and official Community Board / City Council / Mayor's Office routing.
 
 ---
 
@@ -16,96 +16,70 @@ Instead of a passive map dashboard or a multi-page 311 web form, residents speak
 
 ```mermaid
 flowchart LR
-    U["NYC Resident / Judge<br/>(Mic 16kHz PCM, Camera JPEG, GPS,<br/>or 1-Click Demo Bar)"] -->|"WS /ws/live/{session_id}<br/>or POST /api/demo/{scenario_id}"| API["FastAPI Backend<br/>(backend/main.py)"]
-    API -->|"LiveRequestQueue<br/>Runner.run_live()"| COORD["ADK Coordinator Agent<br/>(Gemini Live API: gemini-4-live)"]
-    COORD -->|"Tool 1"| GEO["maps_geo.py<br/>Google Maps Geocoding & Routes"]
-    COORD -->|"Tool 2"| NYC["nyc_311.py<br/>NYC Open Data 311 (erm2-nwe9)"]
-    COORD -->|"Tool 3"| ESC["escalation.py<br/>311 Intake Packet & Escalation Brief"]
-    COORD -->|"24kHz PCM Audio +<br/>Live JSON Agent Trace"| UI["Mobile-First React UI<br/>(VoiceOrb, AgentTrace, BriefCard, DemoBar)"]
+    U["NYC Resident / Judge<br/>(Mic 16kHz PCM, Camera JPEG, GPS,<br/>1-Click Live Field Walk, or Barge-In)"] -->|"WS /ws/live/{session_id}<br/>(Fallback: POST /api/demo/{id}?stream=true)"| API["FastAPI Backend + Deterministic 911 Guardrail<br/>(backend/main.py)"]
+    API -->|"LiveRequestQueue + JPEG Blob<br/>Runner.run_live()"| COORD["Google ADK Coordinator<br/>(Gemini Live API: gemini-4-live)"]
+    COORD -->|"triage_nyc_street_hazard<br/>(asyncio.gather)"| PAR["Concurrent Civic Triage"]
+    PAR -->|"Parallel Branch 1"| GEO["maps_geo.py<br/>Google Maps / NYC Open Data GIS + Barge-In Reroute"]
+    PAR -->|"Parallel Branch 2"| NYC["nyc_311.py<br/>Filtered NYC 311 Audit (erm2-nwe9)"]
+    PAR -->|"Grounded Output"| ESC["escalation.py<br/>Verified 311 Packet, Ticket Citations & Mailto Brief"]
+    COORD -->|"24kHz PCM Audio +<br/>Live JSON Parallel Agent Trace"| UI["Vignelli / MTA React UI<br/>(DemoBar, VoiceOrb + Vision Frame, AgentTrace, BriefCard)"]
 ```
 
 ---
 
-## Repository Structure
+## Gemini API & Google Tools Disclosure (Hackathon Write-Up)
 
-```text
-mamdani-signal/
-├── backend/
-│   ├── main.py                     # FastAPI server: /ws/live/{session_id} (ADK run_live) + POST /api/demo/{scenario_id} + /health
-│   ├── agents/
-│   │   ├── __init__.py
-│   │   ├── coordinator.py          # Root ADK Agent (Gemini Live API) + unary demo agent with 911 safety triage
-│   │   └── tools/
-│   │       ├── __init__.py
-│   │       ├── nyc_311.py          # Async Socrata API client for NYC 311 (erm2-nwe9.json)
-│   │       ├── maps_geo.py         # Google Maps Geocoding + accessible walking detour Routes API
-│   │       └── escalation.py       # Pydantic-validated 311 Intake Packet & civic escalation brief generator
-│   ├── tests/                      # 30 pytest unit, live Socrata, WebSocket, 911 triage & Demo Mode contract tests
-│   ├── requirements.txt
-│   └── .env.example
-├── frontend/
-│   ├── public/
-│   │   ├── favicon.svg             # NYC civic signal favicon (+ favicon.ico)
-│   │   └── pcm-processor.js        # AudioWorklet for 16kHz 16-bit PCM mic capture
-│   ├── src/
-│   │   ├── hooks/
-│   │   │   └── useLiveAudio.ts     # WebSocket client: 16kHz PCM upload, 24kHz PCM playback, live JSON trace
-│   │   ├── components/
-│   │   │   ├── VoiceOrb.tsx        # Mic/camera controls + live speaking/listening/interrupted state
-│   │   │   ├── AgentTrace.tsx      # Real-time streaming log of ADK tool calls, timings, and verification badges
-│   │   │   ├── BriefCard.tsx       # Live-updating 311 Intake Packet, Chronic Audit, Detour link, Escalation Brief
-│   │   │   └── DemoBar.tsx         # 1-Click "Simulate Field Walk" buttons for judges
-│   │   ├── utils/
-│   │   │   └── inlineText.tsx      # Shared inline typography formatter for transcripts & municipal letters
-│   │   ├── App.tsx
-│   │   └── main.tsx
-│   └── package.json
-├── docs/
-│   ├── DESIGN_PRINCIPLES.md        # NYC Wayfinding (Vignelli / MTA) design system & 5-dimension craft rubric
-│   └── AUDIT_REPORT.md             # Consolidated Functional QA, Browser Usability & Design Taste sign-off
-├── .gitignore
-└── README.md
-```
+Mamdani Signal is an original solo codebase built directly on the **Gemini API** and **Google Agent Development Kit (`google-adk`)** using the official `google-genai` Python SDK, with no third-party MCP servers or starter templates:
+
+- **Gemini Live API (`gemini-4-live`) via Google ADK `Runner.run_live()`**: Powers bidirectional streaming (`StreamingMode.BIDI`) over `/ws/live/{session_id}`, ingesting 16kHz mono PCM microphone audio (custom phase-continuous `AudioWorklet` resampler) and live street-corner JPEG camera frames (`send_realtime` `image/jpeg` blobs) while streaming back 24kHz spoken `Aoede` voice responses, live input/output audio transcriptions, session resumption, and instant mid-sentence barge-in audio flushing.
+- **Gemini Multimodal Fallback (`gemini-3.5-flash-lite` with automatic `gemini-3.5-flash` / `gemini-2.5-flash` 503 failover)**: Powers the HTTP NDJSON streaming endpoint (`POST /api/demo/{scenario_id}?stream=true`) with inline JPEG vision frames if WebSockets are blocked by a corporate proxy.
+- **Google Maps Platform (Geocoding API + Routes API v2)**: Resolves NYC intersections and computes accessible pedestrian/cycling detours when `GOOGLE_MAPS_API_KEY` is configured, degrading transparently to official keyless NYC Open Data GIS & NYC Planning GeoSearch (`mode="nyc_gis_verified"`) or curated corridors (`mode="nyc_corridor_fallback"`).
+- **External Public Data, Simulated Demo Media & Open-Source Stack**: Live municipal accountability queries run against the public **NYC Open Data 311 Socrata API** (`erm2-nwe9.json`) and link directly to verified `portal.311.nyc.gov` Knowledge Articles and NYC Council / Mayor's Office directories. For zero-permission asynchronous judging, the 3 curated 1-Click Field Walk JPEGs (`scenarios/*.jpg`) are AI-generated simulated NYC street-hazard test scenes sent without text spoilers so Gemini Live genuinely extracts visual details from the pixels (live Street Camera mode streams real device camera frames). Built with FastAPI, Uvicorn, Pydantic v2, httpx, React 18, Vite 6, Tailwind CSS v4, and Lucide React.
 
 ---
 
 ## Quick Start
 
-### 1. Backend Setup (Python 3.12+)
+### 1. Local Development
 
 ```bash
+# Backend (Python 3.12+)
 cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-# Edit .env and set GOOGLE_API_KEY (and optionally GOOGLE_MAPS_API_KEY, NYC_APP_TOKEN)
+# Set GOOGLE_API_KEY in backend/.env (optional: GOOGLE_MAPS_API_KEY, NYC_APP_TOKEN)
 uvicorn main:app --reload --port 8000
+
+# Frontend (Node.js 22+)
+cd ../frontend
+npm install
+npm run dev
 ```
 
-Run backend tests (including live NYC 311 Socrata query at 14th St & 6th Ave):
+Run the full automated verification suite (including live NYC 311 filtering, zero-teleportation NYC GIS tests, deterministic 911 guardrails, and an unmocked `gemini-4-live` WebSocket audio smoke test):
 
 ```bash
 cd backend
 .venv/bin/pytest -v
 ```
 
-### 2. Frontend Setup (Node.js 22+)
+### 2. Single-Container Production Build (Docker / Google Cloud Run)
 
 ```bash
-cd frontend
-npm install
-npm run dev
+docker build -t mamdani-signal .
+docker run -p 8080:8080 -e GOOGLE_API_KEY="$GOOGLE_API_KEY" mamdani-signal
 ```
 
-Open the local Vite dev URL in your browser (proxies `/api` and `/ws` to `http://localhost:8000`).
+FastAPI automatically mounts `frontend/dist` when built, serving the SPA, `/api/*`, and `/ws/live/*` from a single HTTPS origin.
 
-### 3. 1-Click "Simulate Field Walk" Demo Mode (No Mic or GPS Required)
+---
 
-Judges can test the complete live Gemini + ADK tool-calling pipeline with one tap using the **Simulate Field Walk** bar at the top of the app:
+## 1-Click Live Multimodal Demo Guide (No Mic or GPS Required)
 
-1. **14th St & 6th Ave** — Blocked pedestrian curb cut (wheelchair accessibility hazard)
-2. **Atlantic Ave (Brooklyn)** — Commercial box truck blocking protected bike lane
-3. **125th St (Harlem)** — Collapsed sidewalk scaffolding / uneven pavement hazard
+Open the app and test all three core capabilities in under 60 seconds:
 
-Each scenario triggers real ADK tool calls against live NYC 311 Open Data, computes an accessible detour, surfaces every tool invocation in the live **Agent Trace**, and populates the downloadable/copyable **311 Intake Packet** and **Civic Escalation Brief**.
+1. **Live Voice + Street Vision + Parallel 311 Audit**: Click **14th St & 6th Ave**, **Atlantic Ave & 4th Ave**, or **125th St & Lenox Ave**. The app opens `/ws/live`, streams a simulated NYC street-hazard camera frame (with zero visual spoilers in the text prompt) + GPS into `gemini-4-live`, executes detour routing and live street-filtered NYC 311 auditing concurrently, populates the Civic Action Dossier, and speaks the detour + 311 accountability findings aloud. Tap **Enable Mic** anytime to speak or interrupt live with your own voice.
+2. **Mid-Sentence Barge-In Reroute**: While Gemini is speaking, click the **Interrupt** button (e.g., *"Interrupt: 15th St blocked!"*). Playback flushes immediately and Gemini reroutes south to `W 13th St & 6th Ave`.
+3. **Deterministic 911 Life-Safety Override**: Click **Test 911 Triage** to verify the deterministic client + server safety guardrail triggers an immediate full-width red 911 banner + spoken emergency directive with zero routine 311 delay.

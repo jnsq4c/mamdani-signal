@@ -42,6 +42,8 @@ def test_scenarios_endpoint() -> None:
         assert isinstance(item["latitude"], float)
         assert isinstance(item["longitude"], float)
         assert item["resident_quote"]
+        assert item["image_url"].startswith("/scenarios/")
+        assert item["barge_in_prompt"]
 
 
 def test_demo_unknown_scenario_404() -> None:
@@ -58,10 +60,11 @@ def test_demo_missing_gemini_key_returns_503(monkeypatch: pytest.MonkeyPatch) ->
     assert "GOOGLE_API_KEY" in resp.json()["detail"]
 
 
-def test_adk_coordinators_register_all_three_tools() -> None:
+def test_adk_coordinators_register_parallel_and_atomic_tools() -> None:
     live_agent = build_live_coordinator()
     demo_agent = build_demo_coordinator()
-    assert len(live_agent.tools) == 3
-    assert len(demo_agent.tools) == 3
+    assert len(live_agent.tools) == 4
+    assert len(demo_agent.tools) == 4
     assert "911" in live_agent.instruction
-    assert "audit_nyc_311_history" in live_agent.instruction
+    assert "triage_nyc_street_hazard" in live_agent.instruction
+    assert "visual_evidence" in live_agent.instruction

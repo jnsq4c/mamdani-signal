@@ -17,7 +17,16 @@ export interface DemoScenario {
   location_query: string;
   latitude: number;
   longitude: number;
+  image_url: string;
   resident_quote: string;
+  barge_in_prompt: string;
+  barge_in_label: string;
+}
+
+export interface LifeSafetyAlert {
+  trigger: string;
+  directive: string;
+  timestamp: string;
 }
 
 export interface TranscriptEntry {
@@ -30,7 +39,7 @@ export interface TranscriptEntry {
 
 export interface TraceItem {
   id: string;
-  type: 'session' | 'demo' | 'tool' | 'interrupted' | 'error' | 'complete';
+  type: 'session' | 'demo' | 'tool' | 'interrupted' | 'emergency' | 'error' | 'complete';
   timestamp: string;
   title: string;
   detail: string;
@@ -40,6 +49,8 @@ export interface TraceItem {
   startedAtMs?: number;
   durationMs?: number;
   verified?: boolean;
+  fallback?: boolean;
+  parallel?: boolean;
   args?: Record<string, unknown>;
   response?: Record<string, unknown>;
 }
@@ -47,6 +58,8 @@ export interface TraceItem {
 export interface DetourArtifact {
   status: string;
   mode: string;
+  data_source?: string;
+  avoid_street?: string;
   intersection: string;
   resolved_address: string;
   borough_hint: string;
@@ -65,12 +78,14 @@ export interface DetourArtifact {
 export interface Sample311Row {
   unique_key: string;
   created_date: string;
+  closed_date?: string;
   complaint_type: string;
   descriptor: string;
   status: string;
   agency: string;
   address: string;
   resolution_description: string;
+  closed_no_action?: boolean;
 }
 
 export interface Audit311Artifact {
@@ -81,6 +96,10 @@ export interface Audit311Artifact {
   closed_ratio: number;
   street_infrastructure_count: number;
   street_closed_count?: number;
+  relevant_count?: number;
+  relevant_closed_count?: number;
+  relevant_open_count?: number;
+  no_action_closed_count?: number;
   chronic_issue_detected: boolean;
   chronic_assessment: string;
   borough: string;
@@ -94,6 +113,7 @@ export interface Audit311Artifact {
     longitude: number;
     radius_meters: number;
     days_back: number;
+    hazard_type?: string;
     dataset_id: string;
   };
 }
@@ -102,6 +122,7 @@ export interface EscalationRecipient {
   office: string;
   role: string;
   routing_channel: string;
+  contact_url?: string;
 }
 
 export interface IntakePacket311 {
@@ -120,6 +141,7 @@ export interface IntakePacket311 {
   council_district: string;
   mobility_impact: string;
   resident_description: string;
+  visual_evidence?: string;
   nyc_311_portal_url: string;
   filing_checklist: string[];
 }
@@ -132,6 +154,7 @@ export interface CivicEscalationBrief {
   chronic_311_context: string;
   requested_actions: string[];
   formal_letter_markdown: string;
+  mailto_url?: string;
 }
 
 export interface EscalationArtifact {

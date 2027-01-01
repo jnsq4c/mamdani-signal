@@ -1,8 +1,10 @@
 """Async NYC Open Data 311 Socrata client (dataset erm2-nwe9).
 
-Audits recent 311 complaints around a NYC street coordinate to detect chronic,
-"closed-but-unfixed" accessibility and infrastructure hazards and extract exact
-civic jurisdictions (Borough, Community Board, City Council District).
+Audits recent 311 complaints around a NYC street coordinate using strict
+street/accessibility taxonomy filtering (excluding noise, heat, housing, and
+homeless outreach complaints) to surface verifiable, hazard-relevant
+"closed-but-unfixed" patterns and extract exact civic jurisdictions
+(Borough, Community Board, City Council District).
 """
 
 from __future__ import annotations
@@ -16,32 +18,84 @@ import httpx
 
 NYC_311_ENDPOINT = "https://data.cityofnewyork.us/resource/erm2-nwe9.json"
 
-STREET_AND_ACCESSIBILITY_KEYWORDS = (
-    "curb",
-    "sidewalk",
-    "bike",
-    "blocked",
-    "driveway",
-    "illegal parking",
-    "street condition",
-    "traffic",
-    "pedestrian",
-    "crosswalk",
-    "scaffold",
-    "construction",
-    "obstruction",
-    "snow",
-    "ice",
-    "pothole",
-    "street light",
-    "street sign",
-    "broken",
-    "hydrant",
+# Official NYC 311 complaint types directly tied to street, sidewalk, parking,
+# curb/ramp, bike lane, signal, or construction accessibility hazards.
+STREET_ACCESS_COMPLAINT_TYPES: frozenset[str] = frozenset(
+    {
+        "illegal parking",
+        "blocked driveway",
+        "sidewalk condition",
+        "street condition",
+        "curb condition",
+        "traffic signal condition",
+        "street sign - damaged",
+        "street sign - missing",
+        "street sign - dangling",
+        "highway condition",
+        "bridge condition",
+        "building/use",
+        "general construction/plumbing",
+        "special projects inspection team (spit)",
+        "scaffold safety",
+        "street light condition",
+        "traffic",
+        "obstructing traffic/intersection",
+        "bicycle",
+        "bike/roller/skate chronic",
+        "snow or ice",
+    }
+)
+
+# Categories explicitly excluded from street/accessibility counts so high-volume
+# residential/housing/noise complaints never inflate chronic accessibility flags.
+EXCLUDED_COMPLAINT_PREFIXES: tuple[str, ...] = (
+    "noise",
+    "heat/hot water",
+    "homeless",
+    "encampment",
+    "unsanitary",
+    "dirty condition",
+    "rodent",
+    "plumbing",
+    "water system",
     "sewer",
-    "catch basin",
-    "dumping",
-    "dirty",
-    "sanitation",
+    "lost property",
+    "for hire vehicle",
+    "taxi complaint",
+    "consumer complaint",
+    "animal",
+    "missed collection",
+    "paint/plaster",
+    "door/window",
+    "elevator",
+    "appliance",
+    "water leak",
+    "electric",
+    "panhandling",
+    "drug activity",
+    "drinking",
+    "urinating",
+    "vendor enforcement",
+)
+
+# Phrases in NYC 311 `resolution_description` that indicate administrative
+# closure without physical remediation or enforcement action.
+NO_ACTION_CLOSURE_PHRASES: tuple[str, ...] = (
+    "observed no",
+    "did not observe",
+    "could not find",
+    "no evidence",
+    "no criminal violation",
+    "no condition",
+    "no defect found",
+    "no problem found",
+    "no action was necessary",
+    "no violation",
+    "unable to gain entry",
+    "unable to locate",
+    "not observed",
+    "gone on arrival",
+    "condition was not found",
 )
 
 SELECT_FIELDS = ",".join(
@@ -67,11 +121,28 @@ SELECT_FIELDS = ",".join(
 )
 
 
+def _clean_text(value: Any) -> str:
+    text = str(value or "").strip()
+    if text.lower() in {"n/a", "none", "null", "unspecified", "unknown"}:
+        return ""
+    return text
+
+
+def _truncate_word_boundary(text: str, max_len: int = 220) -> str:
+    cleaned = " ".join(text.split())
+    if len(cleaned) <= max_len:
+        return cleaned
+    cut = cleaned[: max_len - 1]
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:-") + "…"
+
+
 def _most_common_non_empty(rows: list[dict[str, Any]], key: str) -> str:
     values = [
-        str(row.get(key, "")).strip()
+        cleaned
         for row in rows
-        if row.get(key) and str(row.get(key)).strip().lower() not in {"unspecified", "n/a", "none"}
+        if (cleaned := _clean_text(row.get(key)))
     ]
     if not values:
         return "Unspecified"
@@ -88,25 +159,128 @@ def _format_council_district(raw_value: str) -> str:
 
 
 def _format_address(row: dict[str, Any]) -> str:
-    addr = (row.get("incident_address") or "").strip()
+    addr = _clean_text(row.get("incident_address"))
     if addr:
         return addr
-    s1 = (row.get("intersection_street_1") or "").strip()
-    s2 = (row.get("intersection_street_2") or "").strip()
+    s1 = _clean_text(row.get("intersection_street_1"))
+    s2 = _clean_text(row.get("intersection_street_2"))
     if s1 and s2:
         return f"{s1} & {s2}"
     return s1 or s2 or "Near reported coordinates"
 
 
 def _is_street_or_accessibility_issue(row: dict[str, Any]) -> bool:
+    """Return True strictly for street, parking, sidewalk, curb, signal, or construction tickets."""
+    ctype = str(row.get("complaint_type") or "").strip().lower()
+    if not ctype:
+        return False
+    if any(ctype.startswith(prefix) for prefix in EXCLUDED_COMPLAINT_PREFIXES):
+        return False
+    if ctype in STREET_ACCESS_COMPLAINT_TYPES:
+        return True
+    # Catch subtle official street/curb/ramp/scaffold variants without admitting noise/housing
+    descriptor = str(row.get("descriptor") or "").strip().lower()
+    return any(
+        term in ctype or term in descriptor
+        for term in (
+            "curb",
+            "pedestrian ramp",
+            "crosswalk",
+            "bike lane",
+            "sidewalk",
+            "scaffold",
+            "blocked hydrant",
+            "double parked",
+            "pothole",
+            "traffic signal",
+        )
+    )
+
+
+def _hazard_relevance_terms(hazard_type: str) -> tuple[str, ...]:
+    h = (hazard_type or "").lower()
+    if any(k in h for k in ("bike", "bicycle", "cyclist")):
+        return (
+            "bike lane",
+            "illegal parking",
+            "blocked crosswalk",
+            "blocked sidewalk",
+            "double parked",
+            "traffic",
+            "street condition",
+        )
+    if any(k in h for k in ("curb", "ramp", "ada", "wheelchair", "crosswalk")):
+        return (
+            "curb",
+            "ramp",
+            "crosswalk",
+            "blocked sidewalk",
+            "illegal parking",
+            "sidewalk condition",
+            "street condition",
+            "blocked driveway",
+        )
+    if any(k in h for k in ("scaffold", "shed", "sidewalk", "stroller", "pavement", "construction")):
+        return (
+            "sidewalk",
+            "scaffold",
+            "shed",
+            "construction",
+            "building/use",
+            "special projects",
+            "street condition",
+            "blocked sidewalk",
+            "illegal parking",
+        )
+    if any(k in h for k in ("signal", "walk sign", "traffic light", "aps")):
+        return ("traffic signal", "pedestrian signal", "street light", "street sign")
+    return (
+        "illegal parking",
+        "sidewalk condition",
+        "street condition",
+        "curb condition",
+        "blocked driveway",
+        "traffic signal",
+    )
+
+
+def _is_hazard_relevant(row: dict[str, Any], hazard_type: str) -> bool:
+    if not _is_street_or_accessibility_issue(row):
+        return False
+    if not hazard_type.strip():
+        return True
     haystack = " ".join(
         [
             str(row.get("complaint_type") or ""),
             str(row.get("descriptor") or ""),
-            str(row.get("location_type") or ""),
         ]
     ).lower()
-    return any(keyword in haystack for keyword in STREET_AND_ACCESSIBILITY_KEYWORDS)
+    return any(term in haystack for term in _hazard_relevance_terms(hazard_type))
+
+
+def _is_no_action_closure(row: dict[str, Any]) -> bool:
+    if str(row.get("status", "")).strip().lower() != "closed":
+        return False
+    res = str(row.get("resolution_description") or "").lower()
+    return any(phrase in res for phrase in NO_ACTION_CLOSURE_PHRASES)
+
+
+def _format_sample_row(row: dict[str, Any]) -> dict[str, Any]:
+    created_raw = str(row.get("created_date") or "")[:19]
+    closed_raw = str(row.get("closed_date") or "")[:19]
+    resolution_raw = _clean_text(row.get("resolution_description"))
+    return {
+        "unique_key": str(row.get("unique_key") or ""),
+        "created_date": created_raw,
+        "closed_date": closed_raw,
+        "complaint_type": str(row.get("complaint_type") or "Unknown"),
+        "descriptor": _clean_text(row.get("descriptor")),
+        "status": str(row.get("status") or "Unknown"),
+        "agency": _clean_text(row.get("agency")),
+        "address": _format_address(row),
+        "resolution_description": _truncate_word_boundary(resolution_raw, 220),
+        "closed_no_action": _is_no_action_closure(row),
+    }
 
 
 async def audit_nyc_311_history(
@@ -114,23 +288,29 @@ async def audit_nyc_311_history(
     longitude: float,
     radius_meters: int = 150,
     days_back: int = 90,
+    hazard_type: str = "",
 ) -> dict[str, Any]:
     """Audit live NYC 311 service requests near a coordinate over a recent lookback window.
 
-    Queries NYC Open Data (`erm2-nwe9.json`) using SoQL `within_circle` to detect
-    recurring or "closed-but-unfixed" street hazards and determine the exact Borough,
-    Community Board, and City Council District for formal escalation.
+    Queries NYC Open Data (`erm2-nwe9.json`) using SoQL `within_circle`, strictly
+    separating genuine street/accessibility/parking/sidewalk complaints from
+    unrelated neighborhood noise/heat/housing volume so chronic-issue verdicts
+    and sampled tickets are directly defensible before NYC agencies and elected
+    officials.
 
     Args:
         latitude: WGS84 latitude in NYC (e.g. 40.7376 for 14th St & 6th Ave).
         longitude: WGS84 longitude in NYC (e.g. -73.9965 for 14th St & 6th Ave).
         radius_meters: Search radius in meters around the hazard (default: 150).
         days_back: Lookback period in days (default: 90).
+        hazard_type: Optional reported hazard label to filter & prioritize matching 311 tickets.
 
     Returns:
-        Structured dictionary with complaint totals, closed count, chronic-issue flag,
-        civic jurisdiction metadata (borough, community_board, council_district),
-        top complaint categories, and top 5 recent 311 samples.
+        Structured dictionary with hazard-relevant and street-access counts,
+        closed-without-action counts, chronic-issue flag, civic jurisdiction
+        metadata (borough, community_board, council_district), top street
+        complaint categories, and top 5 verifiable recent 311 samples with
+        closed dates and agency resolution descriptions.
     """
     radius_meters = max(25, min(int(radius_meters), 1000))
     days_back = max(1, min(int(days_back), 365))
@@ -173,6 +353,10 @@ async def audit_nyc_311_history(
             "closed_ratio": 0.0,
             "street_infrastructure_count": 0,
             "street_closed_count": 0,
+            "relevant_count": 0,
+            "relevant_closed_count": 0,
+            "relevant_open_count": 0,
+            "no_action_closed_count": 0,
             "chronic_issue_detected": False,
             "chronic_assessment": "Unable to reach NYC Open Data 311 right now; proceed with direct filing.",
             "borough": "Unspecified",
@@ -187,6 +371,7 @@ async def audit_nyc_311_history(
                 "longitude": longitude,
                 "radius_meters": radius_meters,
                 "days_back": days_back,
+                "hazard_type": hazard_type,
                 "dataset_id": "erm2-nwe9",
                 "source_url": NYC_311_ENDPOINT,
             },
@@ -202,22 +387,39 @@ async def audit_nyc_311_history(
         1 for row in street_rows if str(row.get("status", "")).strip().lower() == "closed"
     )
 
+    relevant_rows = [row for row in street_rows if _is_hazard_relevant(row, hazard_type)]
+    if not relevant_rows and street_rows:
+        relevant_rows = street_rows
+
+    relevant_count = len(relevant_rows)
+    relevant_closed_count = sum(
+        1 for row in relevant_rows if str(row.get("status", "")).strip().lower() == "closed"
+    )
+    relevant_open_count = relevant_count - relevant_closed_count
+    no_action_closed_count = sum(1 for row in relevant_rows if _is_no_action_closure(row))
+
     borough = _most_common_non_empty(rows, "borough")
     community_board = _most_common_non_empty(rows, "community_board")
     raw_district = _most_common_non_empty(rows, "council_district")
     council_district = _format_council_district(raw_district)
     incident_zip = _most_common_non_empty(rows, "incident_zip")
 
+    # Rank top complaint categories from street/accessibility tickets (fallback to all if none)
+    ranking_pool = street_rows if street_rows else rows
     type_counts = Counter(
-        str(row.get("complaint_type") or "Unknown").strip() for row in rows
+        str(row.get("complaint_type") or "Unknown").strip() for row in ranking_pool
     )
     top_complaint_types = [
         {"complaint_type": complaint_type, "count": count}
         for complaint_type, count in type_counts.most_common(5)
     ]
 
+    # Chronic flag is strictly grounded in street/accessibility closed tickets —
+    # NEVER inflated by unrelated heat, noise, pest, or homeless outreach volume.
     chronic_issue_detected = (
-        street_closed_count >= 3 or closed_count >= 8 or total_complaints >= 15
+        relevant_closed_count >= 3
+        or no_action_closed_count >= 2
+        or street_closed_count >= 5
     )
 
     if total_complaints == 0:
@@ -226,33 +428,40 @@ async def audit_nyc_311_history(
             "This report establishes a baseline civic record."
         )
     elif chronic_issue_detected:
+        no_action_note = (
+            f" ({no_action_closed_count} closed with 'no condition/violation observed')"
+            if no_action_closed_count > 0
+            else ""
+        )
         chronic_assessment = (
-            f"CHRONIC PATTERN DETECTED: {total_complaints} NYC 311 complaints within {radius_meters}m "
-            f"over the last {days_back} days ({closed_count} marked Closed, including "
-            f"{street_closed_count} closed street/accessibility reports). Strong grounds for "
-            f"Community Board ({community_board}) and {council_district} escalation."
+            f"CHRONIC STREET/ACCESS PATTERN VERIFIED: {relevant_count} matching street & accessibility "
+            f"311 reports within {radius_meters}m over {days_back} days — {relevant_closed_count} marked "
+            f"Closed{no_action_note} out of {len(street_rows)} total street/access tickets "
+            f"(excluding unrelated noise/housing calls). Strong grounds for Community Board "
+            f"({community_board}) and {council_district} escalation."
+        )
+    elif relevant_count > 0:
+        chronic_assessment = (
+            f"{relevant_count} matching street/accessibility 311 reports within {radius_meters}m "
+            f"({relevant_closed_count} Closed, {relevant_open_count} Open) over the last {days_back} days "
+            f"({total_complaints} total all-category 311 calls in radius)."
         )
     else:
         chronic_assessment = (
-            f"{total_complaints} recent 311 complaints within {radius_meters}m ({closed_count} Closed, "
-            f"{open_count} Open/In Progress) over the last {days_back} days."
+            f"0 matching street/accessibility 311 reports within {radius_meters}m over {days_back} days "
+            f"(out of {total_complaints} unrelated neighborhood calls). This filing establishes a documented baseline."
         )
 
-    # Prioritize street/accessibility samples if present, otherwise top 5 most recent overall
-    prioritized_rows = (street_rows[:3] + [r for r in rows if r not in street_rows[:3]])[:5]
-    recent_samples = [
-        {
-            "unique_key": str(row.get("unique_key") or ""),
-            "created_date": str(row.get("created_date") or "")[:19],
-            "complaint_type": str(row.get("complaint_type") or "Unknown"),
-            "descriptor": str(row.get("descriptor") or ""),
-            "status": str(row.get("status") or "Unknown"),
-            "agency": str(row.get("agency") or ""),
-            "address": _format_address(row),
-            "resolution_description": str(row.get("resolution_description") or "")[:240],
-        }
-        for row in prioritized_rows
-    ]
+    # Strictly surface hazard-matched and street/accessibility tickets first (preferring
+    # closed-without-action smoking-gun tickets), never diluting evidence with noise/pests
+    # when real street tickets exist.
+    no_action_rows = [r for r in relevant_rows if _is_no_action_closure(r)]
+    other_relevant = [r for r in relevant_rows if r not in no_action_rows]
+    other_street = [r for r in street_rows if r not in relevant_rows]
+
+    prioritized_rows = (no_action_rows[:3] + other_relevant + other_street)[:5]
+
+    recent_samples = [_format_sample_row(row) for row in prioritized_rows]
 
     return {
         "status": "ok",
@@ -262,6 +471,10 @@ async def audit_nyc_311_history(
         "closed_ratio": closed_ratio,
         "street_infrastructure_count": len(street_rows),
         "street_closed_count": street_closed_count,
+        "relevant_count": relevant_count,
+        "relevant_closed_count": relevant_closed_count,
+        "relevant_open_count": relevant_open_count,
+        "no_action_closed_count": no_action_closed_count,
         "chronic_issue_detected": chronic_issue_detected,
         "chronic_assessment": chronic_assessment,
         "borough": borough,
@@ -276,6 +489,7 @@ async def audit_nyc_311_history(
             "longitude": longitude,
             "radius_meters": radius_meters,
             "days_back": days_back,
+            "hazard_type": hazard_type,
             "cutoff_date": cutoff_iso,
             "dataset_id": "erm2-nwe9",
             "source_url": NYC_311_ENDPOINT,

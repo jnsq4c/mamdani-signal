@@ -1,8 +1,9 @@
-import { useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import {
   AlertTriangle,
   Camera,
   CameraOff,
+  Eye,
   LocateFixed,
   Mic,
   MicOff,
@@ -14,14 +15,18 @@ import { renderInlineTokens } from '../utils/inlineText';
 
 interface VoiceOrbProps {
   voiceState: AgentVoiceState;
+  errorCode: string | null;
   wsConnected: boolean;
   micActive: boolean;
   cameraActive: boolean;
+  activeVisionFrameUrl: string | null;
+  activeVisionCaption: string;
   audioLevel: number;
   gps: GpsPosition | null;
   transcripts: TranscriptEntry[];
   videoElRef: RefObject<HTMLVideoElement>;
   onStartVoice: () => void;
+  onEnableMic: () => void;
   onStopVoice: () => void;
   onToggleCamera: () => void;
   onSnapCamera: () => void;
@@ -29,6 +34,7 @@ interface VoiceOrbProps {
   onSendText: (text: string) => void;
 }
 
+// #9A5700 achieves 5.2:1 WCAG 2.1 AA contrast with white text
 const STATE_META: Record<
   AgentVoiceState,
   {
@@ -43,7 +49,7 @@ const STATE_META: Record<
 > = {
   idle: {
     label: 'Standby',
-    sublabel: 'Tap Speak for hands-free voice triage, or run a Field Walk above.',
+    sublabel: 'Tap Speak for hands-free voice, type below, or run a Live Field Walk above.',
     ringColor: 'border-[#D5D2C9]',
     coreBg: 'bg-[#111315]',
     badgeBg: 'bg-[#F0EFEA] border-[#D5D2C9]',
@@ -52,16 +58,16 @@ const STATE_META: Record<
   },
   connecting: {
     label: 'Connecting…',
-    sublabel: 'Opening Gemini Live API bidirectional audio stream',
-    ringColor: 'border-[#B86B00]',
-    coreBg: 'bg-[#B86B00]',
-    badgeBg: 'bg-[#FEF7E6] border-[#B86B00]/40',
-    badgeText: 'text-[#8C5200]',
-    dotBg: 'bg-[#B86B00]',
+    sublabel: 'Opening Gemini Live API bidirectional audio & vision stream',
+    ringColor: 'border-[#9A5700]',
+    coreBg: 'bg-[#9A5700]',
+    badgeBg: 'bg-[#FEF7E6] border-[#9A5700]/40',
+    badgeText: 'text-[#7A4400]',
+    dotBg: 'bg-[#9A5700]',
   },
   listening: {
     label: 'Listening',
-    sublabel: 'Speak naturally — interrupt anytime while standing at the hazard',
+    sublabel: 'Mic live — speak naturally or interrupt anytime while at the hazard',
     ringColor: 'border-[#007A3D]',
     coreBg: 'bg-[#007A3D]',
     badgeBg: 'bg-[#EBF7F0] border-[#007A3D]/40',
@@ -70,16 +76,16 @@ const STATE_META: Record<
   },
   thinking: {
     label: 'Auditing NYC',
-    sublabel: 'Running Google Maps detour & live NYC 311 Socrata checks in parallel',
-    ringColor: 'border-[#B86B00]',
-    coreBg: 'bg-[#B86B00]',
-    badgeBg: 'bg-[#FEF7E6] border-[#B86B00]/40',
-    badgeText: 'text-[#8C5200]',
-    dotBg: 'bg-[#B86B00]',
+    sublabel: 'Inspecting street vision + running Detour & NYC 311 checks concurrently',
+    ringColor: 'border-[#9A5700]',
+    coreBg: 'bg-[#9A5700]',
+    badgeBg: 'bg-[#FEF7E6] border-[#9A5700]/40',
+    badgeText: 'text-[#7A4400]',
+    dotBg: 'bg-[#9A5700]',
   },
   speaking: {
     label: 'Speaking',
-    sublabel: 'Delivering detour & 311 audit — speak over me anytime to interrupt',
+    sublabel: 'Delivering live audio detour & 311 audit — interrupt anytime to reroute',
     ringColor: 'border-[#0052A5]',
     coreBg: 'bg-[#0052A5]',
     badgeBg: 'bg-[#EBF3FB] border-[#0052A5]/40',
@@ -88,7 +94,7 @@ const STATE_META: Record<
   },
   interrupted: {
     label: 'Interrupted',
-    sublabel: 'Audio flushed immediately — go ahead, I am listening',
+    sublabel: '24kHz audio flushed immediately — rerouting on your interruption',
     ringColor: 'border-[#C81E1E]',
     coreBg: 'bg-[#C81E1E]',
     badgeBg: 'bg-[#FDF0F0] border-[#C81E1E]/40',
@@ -96,8 +102,8 @@ const STATE_META: Record<
     dotBg: 'bg-[#C81E1E]',
   },
   error: {
-    label: 'Connection Alert',
-    sublabel: 'Check backend API key or retry voice session',
+    label: 'Service Alert',
+    sublabel: 'Upstream connection interrupted — tap Speak or retry a Field Walk',
     ringColor: 'border-[#C81E1E]',
     coreBg: 'bg-[#C81E1E]',
     badgeBg: 'bg-[#FDF0F0] border-[#C81E1E]/50',
@@ -108,14 +114,18 @@ const STATE_META: Record<
 
 export function VoiceOrb({
   voiceState,
+  errorCode,
   wsConnected,
   micActive,
   cameraActive,
+  activeVisionFrameUrl,
+  activeVisionCaption,
   audioLevel,
   gps,
   transcripts,
   videoElRef,
   onStartVoice,
+  onEnableMic,
   onStopVoice,
   onToggleCamera,
   onSnapCamera,
@@ -123,8 +133,31 @@ export function VoiceOrb({
   onSendText,
 }: VoiceOrbProps) {
   const [draftText, setDraftText] = useState('');
+  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
   const meta = STATE_META[voiceState];
   const dynamicScale = wsConnected ? 1 + Math.min(0.16, audioLevel * 0.2) : 1;
+
+  // Distinguish listen-only demo session (mic off) from active mic session!
+  const isListenOnlyDemo = wsConnected && !micActive && voiceState === 'listening';
+
+  const effectiveBadgeLabel =
+    voiceState === 'error' && errorCode === 'MODEL_UNAVAILABLE'
+      ? 'Model Busy (503)'
+      : isListenOnlyDemo
+        ? 'Live Audio (Mic Off)'
+        : meta.label;
+
+  const effectiveSublabel =
+    voiceState === 'error' && errorCode === 'MODEL_UNAVAILABLE'
+      ? 'Gemini is experiencing brief high demand — retry in a moment.'
+      : isListenOnlyDemo
+        ? 'Live 24kHz audio ready — tap Enable Mic to speak/barge-in, or type below.'
+        : meta.sublabel;
+
+  // Auto-scroll transcript log to newest entry on live updates & barge-in turns
+  useEffect(() => {
+    transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [transcripts]);
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -134,14 +167,14 @@ export function VoiceOrb({
   };
 
   return (
-    <section aria-label="Voice Field Agent Console" className="civic-card rounded-sm p-4 sm:p-5">
-      <div className="flex items-start justify-between gap-2 border-b border-[#D5D2C9] pb-3">
+    <section aria-label="Voice Field Agent Console" className="civic-card rounded-sm p-3.5 sm:p-4">
+      <div className="flex items-start justify-between gap-2 border-b border-[#D5D2C9] pb-2.5">
         <div className="min-w-0">
           <h2 className="text-base font-bold tracking-[-0.015em] text-[#111315]">
-            Field Voice Coordinator
+            Field Voice &amp; Vision Console
           </h2>
           <p className="mono-code mt-0.5 text-[11px] text-[#42464D]">
-            Gemini Live · 16kHz In / 24kHz Out
+            Gemini Live · 16kHz In / 24kHz Out + JPEG Vision
           </p>
         </div>
 
@@ -149,13 +182,13 @@ export function VoiceOrb({
           className={`mono-code inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${meta.badgeBg} ${meta.badgeText}`}
         >
           <span className={`h-2 w-2 shrink-0 rounded-full ${meta.dotBg}`} />
-          <span>{meta.label}</span>
+          <span>{effectiveBadgeLabel}</span>
         </span>
       </div>
 
       {/* Central Interactive Acoustic Signal Control */}
-      <div className="my-5 flex flex-col items-center">
-        <div className="relative flex h-36 w-36 items-center justify-center">
+      <div className="my-3 flex flex-col items-center">
+        <div className="relative flex h-28 w-28 items-center justify-center sm:h-32 sm:w-32">
           {(voiceState === 'listening' || voiceState === 'speaking' || voiceState === 'thinking') && (
             <span
               className={`animate-signal-ring absolute inset-0 rounded-full border-2 ${meta.ringColor}`}
@@ -170,33 +203,47 @@ export function VoiceOrb({
           <button
             id="voice-orb-toggle"
             type="button"
+            disabled={voiceState === 'connecting'}
             onClick={wsConnected ? onStopVoice : onStartVoice}
             aria-label={wsConnected ? 'End live voice session' : 'Start live voice session'}
-            className={`relative z-10 flex h-28 w-28 flex-col items-center justify-center rounded-full border-2 border-[#111315]/10 text-white transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0052A5] ${meta.coreBg} ${
+            className={`relative z-10 flex h-24 w-24 flex-col items-center justify-center rounded-full border-2 border-[#111315]/10 text-white transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0052A5] sm:h-26 sm:w-26 ${meta.coreBg} ${
               voiceState === 'speaking' ? 'animate-orb-breathe' : ''
             }`}
           >
             {voiceState === 'speaking' ? (
-              <Volume2 className="h-8 w-8" />
+              <Volume2 className="h-7 w-7" />
             ) : wsConnected && micActive ? (
-              <Mic className="h-8 w-8" />
+              <Mic className="h-7 w-7" />
             ) : wsConnected ? (
-              <MicOff className="h-8 w-8" />
+              <MicOff className="h-7 w-7" />
             ) : (
-              <Mic className="h-8 w-8" />
+              <Mic className="h-7 w-7" />
             )}
-            <span className="mono-code mt-1.5 text-[11px] font-bold uppercase tracking-[0.12em]">
+            <span className="mono-code mt-1 text-[11px] font-bold uppercase tracking-[0.12em]">
               {wsConnected ? 'End Live' : 'Speak'}
             </span>
           </button>
         </div>
 
-        <p className="mt-2.5 max-w-sm text-center text-xs font-medium leading-relaxed text-[#42464D]">
-          {meta.sublabel}
+        <p className="mt-2 max-w-sm text-center text-xs font-medium leading-relaxed text-[#42464D]">
+          {effectiveSublabel}
         </p>
 
         {/* Secondary Multimodal Field Controls — >= 44px outdoor touch targets */}
-        <div className="mt-4 flex w-full flex-wrap items-center justify-center gap-2">
+        <div className="mt-3 flex w-full flex-wrap items-center justify-center gap-2">
+          {/* Unlock Mic seamlessly inside an active listen-only demo session! */}
+          {wsConnected && !micActive && (
+            <button
+              id="enable-mic-btn"
+              type="button"
+              onClick={onEnableMic}
+              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-sm border border-[#007A3D] bg-[#007A3D] px-3.5 text-xs font-bold text-white transition-colors hover:bg-[#006130] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#007A3D] sm:flex-initial"
+            >
+              <Mic className="h-4 w-4 shrink-0" />
+              <span>Enable Mic</span>
+            </button>
+          )}
+
           <button
             id="toggle-camera-btn"
             type="button"
@@ -211,7 +258,7 @@ export function VoiceOrb({
             <span>{cameraActive ? 'Stop Camera' : 'Street Camera'}</span>
           </button>
 
-          {cameraActive && wsConnected && (
+          {cameraActive && (
             <button
               id="snap-camera-btn"
               type="button"
@@ -241,18 +288,43 @@ export function VoiceOrb({
       </div>
 
       {/* Live Street Camera Feed */}
-      <div className={cameraActive ? 'mb-4 overflow-hidden rounded-sm border border-[#111315]' : 'hidden'}>
+      <div className={cameraActive ? 'mb-3 overflow-hidden rounded-sm border border-[#111315]' : 'hidden'}>
         <video
           ref={videoElRef}
           muted
           playsInline
-          className="h-44 w-full bg-[#111315] object-cover"
+          className="h-40 w-full bg-[#111315] object-cover"
         />
         <div className="mono-code flex items-center justify-between bg-[#111315] px-3 py-1.5 text-[11px] text-white">
-          <span>Streaming JPEG frames to Gemini Live</span>
-          <span>1 frame / 1.5s</span>
+          <span>
+            {wsConnected
+              ? 'Streaming JPEG frames to Gemini Live'
+              : 'Camera Preview (Tap Send Frame or Speak)'}
+          </span>
+          <span>{wsConnected ? '1 frame / 1.5s' : 'Standby'}</span>
         </div>
       </div>
+
+      {/* Active Simulated Field Walk Vision Frame (curated JPEG sent into Gemini Live) */}
+      {!cameraActive && activeVisionFrameUrl && (
+        <div
+          id="active-vision-frame"
+          className="mb-3 overflow-hidden rounded-sm border border-[#111315]"
+        >
+          <img
+            src={activeVisionFrameUrl}
+            alt={activeVisionCaption || 'Simulated NYC street hazard frame analyzed by Gemini Live'}
+            className="h-40 w-full bg-[#111315] object-cover"
+          />
+          <div className="mono-code flex items-center justify-between gap-2 bg-[#111315] px-3 py-1.5 text-[10px] font-bold text-white">
+            <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+              <Eye className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />
+              <span className="truncate">{activeVisionCaption}</span>
+            </span>
+            <span className="shrink-0 whitespace-nowrap text-[#4ADE80]">JPEG → LIVE</span>
+          </div>
+        </div>
+      )}
 
       {/* Live Voice / Text Transcript */}
       <div className="border-t-2 border-[#111315] bg-[#F7F6F2] p-3">
@@ -266,11 +338,17 @@ export function VoiceOrb({
           </span>
         </div>
 
-        <div className="max-h-48 space-y-2 overflow-y-auto pr-0.5">
+        <div
+          role="log"
+          aria-live="polite"
+          aria-label="Live field transcript"
+          className="max-h-48 space-y-2 overflow-y-auto pr-0.5"
+        >
           {transcripts.length === 0 ? (
-            <p className="border border-dashed border-[#D5D2C9] bg-white px-3 py-4 text-center text-xs leading-relaxed text-[#42464D]">
-              No conversation yet. Tap <strong className="text-[#111315]">Speak</strong> or pick a{' '}
-              <strong className="text-[#111315]">Field Walk</strong> above to start live triage.
+            <p className="border border-dashed border-[#D5D2C9] bg-white px-3 py-3 text-center text-xs leading-relaxed text-[#42464D]">
+              Tap any <strong className="text-[#111315]">Live Field Walk</strong> above to hear
+              Gemini Live inspect a simulated NYC street frame, or press{' '}
+              <strong className="text-[#111315]">Speak</strong> / type below.
             </p>
           ) : (
             transcripts.map((entry) => (
@@ -309,26 +387,24 @@ export function VoiceOrb({
               </div>
             ))
           )}
+          <div ref={transcriptEndRef} />
         </div>
 
-        {/* Quiet-mode text injection into active Live WebSocket — >= 44px outdoor input + button */}
-        <form onSubmit={handleSubmit} className="mt-3 flex items-stretch gap-2">
+        {/* Unlocked quiet-mode text dispatch with proper ARIA label */}
+        <form onSubmit={handleSubmit} className="mt-2.5 flex items-stretch gap-2">
           <input
             id="live-text-input"
             type="text"
+            aria-label="Report NYC street hazard or reroute"
             value={draftText}
             onChange={(e) => setDraftText(e.target.value)}
-            placeholder={
-              wsConnected
-                ? 'Type hazard detail into live session…'
-                : 'Start Live Voice to type, or run Field Walk…'
-            }
+            placeholder="Report NYC street hazard or reroute…"
             className="min-h-[44px] w-full min-w-0 rounded-sm border border-[#111315]/30 bg-white px-3 text-sm text-[#111315] placeholder:text-[#42464D]/80 focus:border-[#0052A5] focus:ring-1 focus:ring-[#0052A5] focus:outline-none"
           />
           <button
             id="send-live-text-btn"
             type="submit"
-            disabled={!wsConnected || !draftText.trim()}
+            disabled={!draftText.trim()}
             className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-sm bg-[#111315] px-4 text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-[#2A2E33] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0052A5]"
           >
             <Send className="h-3.5 w-3.5 shrink-0" />

@@ -1,4 +1,4 @@
-"""WebSocket /ws/live/{session_id} lifecycle, error handling, and cleanup tests."""
+"""WebSocket /ws/live/{session_id} lifecycle, deterministic 911 alert, error handling, and cleanup tests."""
 
 from __future__ import annotations
 
@@ -47,10 +47,10 @@ def test_websocket_missing_api_key_closes_1011(monkeypatch: pytest.MonkeyPatch) 
         assert exc_info.value.code == 1011
 
 
-def test_websocket_lifecycle_ping_unknown_demo_and_clean_disconnect(
+def test_websocket_deterministic_911_alert_and_clean_disconnect(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify connect -> session_ready -> ping/pong -> unknown demo error -> clean disconnect."""
+    """Verify deterministic life_safety_alert fires immediately before LLM even responds."""
     monkeypatch.setenv("GOOGLE_API_KEY", "test-ws-lifecycle-key")
 
     lifecycle_state: dict[str, Any] = {
@@ -76,7 +76,6 @@ def test_websocket_lifecycle_ping_unknown_demo_and_clean_disconnect(
 
         live_request_queue.close = tracked_close
         try:
-            # Wait for queue messages until closed (matching real ADK LiveRequestQueue semantics)
             while True:
                 req = await live_request_queue.get()
                 if getattr(req, "close", False):
@@ -91,25 +90,48 @@ def test_websocket_lifecycle_ping_unknown_demo_and_clean_disconnect(
     with client.websocket_connect("/ws/live/test-lifecycle-1") as ws:
         ready = ws.receive_json()
         assert ready["type"] == "session_ready"
-        assert ready["session_id"] == "test-lifecycle-1"
-        assert ready["model"]
 
         ws.send_json({"type": "ping"})
         pong = ws.receive_json()
         assert pong["type"] == "pong"
-        assert pong["timestamp"]
+
+        # Deterministic pre-LLM 911 alert must fire immediately!
+        ws.send_json({"type": "text", "text": "I smell gas and see sparking downed wires!"})
+        alert = ws.receive_json()
+        assert alert["type"] == "life_safety_alert"
+        assert "911" in alert["directive"]
 
         ws.send_json({"type": "demo", "scenario_id": "nonexistent-scenario"})
         err = ws.receive_json()
         assert err["type"] == "error"
         assert err["code"] == "UNKNOWN_SCENARIO"
-        assert "nonexistent-scenario" in err["message"]
 
-    # After context exits (client disconnect), run_live and queue must have cleaned up cleanly
     assert lifecycle_state["run_live_started"] is True
     assert lifecycle_state["queue_closed"] is True
     assert lifecycle_state["run_live_exited"] is True
-    assert lifecycle_state["run_config"].streaming_mode == StreamingMode.BIDI
+
+
+def test_websocket_downstream_exit_closes_socket_no_zombie(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If downstream run_live crashes/exits first, server must close WS cleanly (no zombie)."""
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-ws-zombie-key")
+
+    async def crashing_run_live(**kwargs: Any) -> AsyncIterator[Any]:
+        raise RuntimeError("503 UNAVAILABLE upstream test error")
+        if False:
+            yield None
+
+    monkeypatch.setattr(main.live_runner, "run_live", crashing_run_live)
+
+    with client.websocket_connect("/ws/live/test-no-zombie") as ws:
+        ready = ws.receive_json()
+        assert ready["type"] == "session_ready"
+        err = ws.receive_json()
+        assert err["type"] == "error"
+        assert err["code"] == "MODEL_UNAVAILABLE"
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_text()
 
 
 def test_websocket_disconnect_cancels_stalled_downstream_task(

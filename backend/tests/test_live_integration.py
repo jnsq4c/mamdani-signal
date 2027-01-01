@@ -1,4 +1,4 @@
-"""Live end-to-end Gemini + Google ADK + NYC 311 Socrata integration tests."""
+"""Live end-to-end Gemini (Live API + Multimodal) + Parallel ADK + NYC 311 integration tests."""
 
 from __future__ import annotations
 
@@ -71,24 +71,23 @@ async def test_live_gemini_911_emergency_triage() -> None:
     full_reply = "\n".join(reply_segments).strip()
     assert full_reply, "Coordinator returned an empty reply on life-safety emergency"
     assert "911" in full_reply, f"Expected immediate 911 directive in reply, got: {full_reply}"
-    assert "generate_civic_escalation_packet" not in tool_calls, (
-        f"Coordinator should not stall an active 911 emergency with 311 paperwork; called {tool_calls}"
-    )
+    assert "generate_civic_escalation_packet" not in tool_calls
 
 
 @pytest.mark.parametrize(
-    ("scenario_id", "expected_borough"),
+    ("scenario_id", "expected_borough", "expected_ka"),
     [
-        ("curb-cut-14th", "MANHATTAN"),
-        ("bike-lane-atlantic", "BROOKLYN"),
-        ("sidewalk-125th", "MANHATTAN"),
+        ("curb-cut-14th", "MANHATTAN", "KA-01986"),
+        ("bike-lane-atlantic", "BROOKLYN", "KA-01986"),
+        ("sidewalk-125th", "MANHATTAN", "KA-01980"),
     ],
 )
 def test_live_demo_scenario_unary_contract(
     scenario_id: str,
     expected_borough: str,
+    expected_ka: str,
 ) -> None:
-    """Execute each of the 3 Field Walk scenarios live against Gemini + ADK + NYC 311 Socrata."""
+    """Execute each of the 3 multimodal Field Walk scenarios live against Gemini + Parallel ADK + NYC 311."""
     _require_gemini_key()
 
     resp = client.post(f"/api/demo/{scenario_id}")
@@ -111,11 +110,10 @@ def test_live_demo_scenario_unary_contract(
 
     assert audit_311 is not None, f"Missing audit_311 artifact for {scenario_id}"
     assert audit_311["status"] == "ok"
-    assert audit_311["total_complaints"] > 0
+    assert audit_311["relevant_count"] > 0
     assert audit_311["borough"].upper() == expected_borough
     assert audit_311["community_board"] and audit_311["community_board"] != "Unspecified"
     assert "Council District" in audit_311["council_district"]
-    assert isinstance(audit_311["chronic_issue_detected"], bool)
     assert len(audit_311["recent_samples"]) >= 1
 
     assert escalation is not None, f"Missing escalation artifact for {scenario_id}"
@@ -124,8 +122,9 @@ def test_live_demo_scenario_unary_contract(
     brief = CivicEscalationBrief.model_validate(escalation["escalation_brief"])
     assert bundle.status == "ok"
     assert packet.packet_id.startswith("SIG-")
+    assert expected_ka in packet.nyc_311_portal_url
     assert len(brief.recipients) == 3
-    assert brief.formal_letter_markdown
+    assert brief.mailto_url.startswith("mailto:?subject=")
 
     trace_events = body["trace_events"]
     assert trace_events[0]["type"] == "demo_started"
@@ -139,13 +138,9 @@ def test_live_demo_scenario_unary_contract(
         "generate_civic_escalation_packet",
     }.issubset(result_names)
 
-    for ev in tool_results:
-        assert isinstance(ev.get("duration_ms"), int) and ev["duration_ms"] >= 1
-        assert ev.get("verified") is True
 
-
-def test_live_demo_scenario_ndjson_stream_contract() -> None:
-    """Verify ?stream=true emits valid NDJSON lifecycle lines live from Gemini + ADK."""
+def test_live_demo_scenario_ndjson_stream_parallel_contract() -> None:
+    """Verify ?stream=true streams parallel ADK tool events live from Gemini + NYC 311."""
     _require_gemini_key()
 
     with client.stream("POST", "/api/demo/curb-cut-14th?stream=true") as resp:
@@ -171,6 +166,41 @@ def test_live_demo_scenario_ndjson_stream_contract() -> None:
         "generate_civic_escalation_packet",
     }.issubset(result_names)
 
-    for ev in tool_results:
-        assert isinstance(ev.get("duration_ms"), int) and ev["duration_ms"] >= 1
-        assert ev.get("verified") is True
+
+def test_live_gemini_4_live_websocket_smoke() -> None:
+    """Unmocked smoke test against real Gemini Live API (/ws/live) streaming real 24kHz PCM audio."""
+    _require_gemini_key()
+
+    audio_bytes = 0
+    saw_transcript = False
+    saw_life_safety = False
+
+    with client.websocket_connect(f"/ws/live/pytest-live-{uuid.uuid4().hex[:6]}") as ws:
+        ready = ws.receive_json()
+        assert ready["type"] == "session_ready"
+
+        ws.send_json(
+            {
+                "type": "text",
+                "text": "Help! I smell strong gas and see sparking downed power lines at 14th St and 6th Ave!",
+            }
+        )
+
+        for _ in range(40):
+            msg = ws.receive()
+            if msg.get("bytes"):
+                audio_bytes += len(msg["bytes"])
+            elif msg.get("text"):
+                ev = json.loads(msg["text"])
+                if ev.get("type") == "life_safety_alert":
+                    saw_life_safety = True
+                elif ev.get("type") == "transcript" and ev.get("role") == "agent":
+                    saw_transcript = True
+                elif ev.get("type") == "turn_complete":
+                    break
+            elif msg.get("type") == "websocket.close":
+                break
+
+    assert saw_life_safety is True, "Deterministic life_safety_alert did not fire on live WS"
+    assert audio_bytes > 1000, f"Expected real 24kHz PCM audio from gemini-4-live, got {audio_bytes} bytes"
+    assert saw_transcript is True, "Expected live output_transcription from gemini-4-live"

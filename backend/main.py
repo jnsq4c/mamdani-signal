@@ -2,12 +2,14 @@
 
 Exposes:
   - WS   /ws/live/{session_id}    : Bidirectional Gemini Live API + Google ADK streaming
-                                    (16kHz PCM audio in, 24kHz PCM audio out, camera JPEG frames,
-                                    interruption signals, and real-time JSON Agent Trace events)
-  - POST /api/demo/{scenario_id}  : 1-Click "Simulate Field Walk" endpoint running the live
-                                    Google ADK + Gemini API agent loop for judges without mic/GPS
-  - GET  /api/scenarios           : Metadata for the 3 preloaded NYC field scenarios
-  - GET  /api/health              : Health & runtime configuration check
+                                    (16kHz PCM audio in, 24kHz PCM audio out, live camera JPEG
+                                    frames, 1-click multimodal demo injection, barge-in,
+                                    deterministic 911 alerts, and real-time parallel Agent Trace)
+  - POST /api/demo/{scenario_id}  : Streaming/unary multimodal fallback endpoint with automatic
+                                    retry + fallback model resilience on transient 503/429
+  - GET  /api/scenarios           : Metadata + photo URLs + barge-in prompts for all scenarios
+  - GET  /api/health              : Health & runtime configuration diagnostics
+  - GET  / (when frontend/dist)   : Single-origin production SPA serving for Cloud Run / Docker
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import os
+from pathlib import Path
 import time
 from typing import Any
 import uuid
@@ -25,7 +28,8 @@ import uuid
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from google.adk.agents import LiveRequestQueue
 from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.runners import Runner
@@ -34,11 +38,15 @@ from google.genai import types
 
 from agents.coordinator import (
     DEMO_SCENARIOS,
+    FALLBACK_DEMO_MODELS,
     build_demo_coordinator,
     build_live_coordinator,
     get_demo_model,
     get_live_model,
+    load_scenario_image_bytes,
 )
+from agents.tools.parallel_triage import reset_trace_emitter, set_trace_emitter
+from agents.tools.safety import detect_life_safety_emergency
 
 load_dotenv()
 
@@ -59,7 +67,8 @@ TOOL_ARTIFACT_MAP = {
 }
 
 TOOL_LABELS = {
-    "geocode_and_compute_detour": "Google Maps Geocode & Accessible Detour",
+    "triage_nyc_street_hazard": "Parallel NYC Street Hazard Triage",
+    "geocode_and_compute_detour": "Maps & NYC GIS Accessible Detour",
     "audit_nyc_311_history": "NYC Open Data 311 Chronic Audit (erm2-nwe9)",
     "generate_civic_escalation_packet": "311 Intake Packet & Civic Escalation Brief",
 }
@@ -83,17 +92,19 @@ demo_runner = Runner(
 
 app = FastAPI(
     title="Mamdani Signal API",
-    description="Voice-First NYC Civic Field Agent powered by Gemini Live API & Google ADK",
-    version="0.1.0",
+    description="Voice-First Multimodal NYC Civic Field Agent powered by Gemini Live API & Google ADK",
+    version="0.2.0",
 )
 
 cors_origins_raw = os.getenv("CORS_ORIGINS", "*").strip()
 cors_origins = [origin.strip() for origin in cors_origins_raw.split(",") if origin.strip()] or ["*"]
+# Never pair wildcard '*' origins with allow_credentials=True (CORS spec compliance)
+cors_allow_credentials = "*" not in cors_origins
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
-    allow_credentials=True,
+    allow_credentials=cors_allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -105,6 +116,11 @@ def _utc_now() -> str:
 
 def _has_gemini_api_key() -> bool:
     return bool((os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY") or "").strip())
+
+
+def _is_transient_gemini_error(exc: Exception) -> bool:
+    msg = str(exc).upper()
+    return any(tok in msg for tok in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "DEADLINE_EXCEEDED", "OVERLOADED"))
 
 
 def _build_live_run_config() -> RunConfig:
@@ -157,6 +173,16 @@ def _extract_adk_events_payloads(event: Any) -> tuple[list[bytes], list[dict[str
                 "finished": bool(getattr(input_tx, "finished", False)),
             }
         )
+        safety = detect_life_safety_emergency(str(input_tx.text))
+        if safety["is_emergency"]:
+            json_messages.append(
+                {
+                    "type": "life_safety_alert",
+                    "timestamp": ts,
+                    "trigger": safety["trigger"],
+                    "directive": safety["directive"],
+                }
+            )
 
     output_tx = getattr(event, "output_transcription", None)
     if output_tx and getattr(output_tx, "text", None):
@@ -169,6 +195,15 @@ def _extract_adk_events_payloads(event: Any) -> tuple[list[bytes], list[dict[str
                 "finished": bool(getattr(output_tx, "finished", False)),
             }
         )
+        if "call 911 right now" in str(output_tx.text).lower():
+            json_messages.append(
+                {
+                    "type": "life_safety_alert",
+                    "timestamp": ts,
+                    "trigger": "voice_coordinator_911_directive",
+                    "directive": "Please move to a safe distance and call 911 right now — this is an active life-safety emergency.",
+                }
+            )
 
     content = getattr(event, "content", None)
     parts = getattr(content, "parts", None) if content else None
@@ -183,16 +218,18 @@ def _extract_adk_events_payloads(event: Any) -> tuple[list[bytes], list[dict[str
             fn_call = getattr(part, "function_call", None)
             if fn_call:
                 tool_name = str(getattr(fn_call, "name", "unknown_tool"))
-                json_messages.append(
-                    {
-                        "type": "tool_call",
-                        "timestamp": ts,
-                        "tool_call_id": str(getattr(fn_call, "id", "") or uuid.uuid4().hex[:8]),
-                        "tool_name": tool_name,
-                        "tool_label": TOOL_LABELS.get(tool_name, tool_name),
-                        "args": dict(getattr(fn_call, "args", None) or {}),
-                    }
-                )
+                # Sub-tools inside triage_nyc_street_hazard emit their own real-time events
+                if tool_name != "triage_nyc_street_hazard":
+                    json_messages.append(
+                        {
+                            "type": "tool_call",
+                            "timestamp": ts,
+                            "tool_call_id": str(getattr(fn_call, "id", "") or uuid.uuid4().hex[:8]),
+                            "tool_name": tool_name,
+                            "tool_label": TOOL_LABELS.get(tool_name, tool_name),
+                            "args": dict(getattr(fn_call, "args", None) or {}),
+                        }
+                    )
 
             fn_resp = getattr(part, "function_response", None)
             if fn_resp:
@@ -201,17 +238,27 @@ def _extract_adk_events_payloads(event: Any) -> tuple[list[bytes], list[dict[str
                 response_data: Any = raw_resp
                 if isinstance(raw_resp, dict) and "result" in raw_resp and len(raw_resp) == 1:
                     response_data = raw_resp["result"]
-                json_messages.append(
-                    {
-                        "type": "tool_result",
-                        "timestamp": ts,
-                        "tool_call_id": str(getattr(fn_resp, "id", "") or ""),
-                        "tool_name": tool_name,
-                        "tool_label": TOOL_LABELS.get(tool_name, tool_name),
-                        "artifact_kind": TOOL_ARTIFACT_MAP.get(tool_name),
-                        "response": response_data,
-                    }
-                )
+                if tool_name == "triage_nyc_street_hazard":
+                    # Preserve composite payload for artifact extraction without duplicate trace rows
+                    json_messages.append(
+                        {
+                            "type": "composite_triage_result",
+                            "timestamp": ts,
+                            "response": response_data,
+                        }
+                    )
+                else:
+                    json_messages.append(
+                        {
+                            "type": "tool_result",
+                            "timestamp": ts,
+                            "tool_call_id": str(getattr(fn_resp, "id", "") or ""),
+                            "tool_name": tool_name,
+                            "tool_label": TOOL_LABELS.get(tool_name, tool_name),
+                            "artifact_kind": TOOL_ARTIFACT_MAP.get(tool_name),
+                            "response": response_data,
+                        }
+                    )
 
             text = getattr(part, "text", None)
             is_thought = bool(getattr(part, "thought", False))
@@ -224,6 +271,15 @@ def _extract_adk_events_payloads(event: Any) -> tuple[list[bytes], list[dict[str
                         "partial": bool(getattr(event, "partial", False)),
                     }
                 )
+                if "call 911 right now" in text.lower():
+                    json_messages.append(
+                        {
+                            "type": "life_safety_alert",
+                            "timestamp": ts,
+                            "trigger": "coordinator_911_directive",
+                            "directive": "Please move to a safe distance and call 911 right now — this is an active life-safety emergency.",
+                        }
+                    )
 
     if getattr(event, "turn_complete", False):
         json_messages.append(
@@ -240,12 +296,12 @@ def _annotate_tool_timings(
     messages: list[dict[str, Any]],
     tool_start_times: dict[str, float],
 ) -> None:
-    """Attach server-measured duration_ms and verified flag to tool_result events."""
+    """Attach honest server-measured duration_ms, verified, and fallback flags to tool_result events."""
     now = time.perf_counter()
     for msg in messages:
         msg_type = msg.get("type")
         if msg_type == "tool_call":
-            key = str(msg.get("tool_call_id") or msg.get("tool_name") or "")
+            key = str(msg.get("tool_call_id") or "")
             if key:
                 tool_start_times[key] = now
             tool_name = str(msg.get("tool_name") or "")
@@ -257,10 +313,42 @@ def _annotate_tool_timings(
             started = tool_start_times.pop(key, None) if key else None
             if started is None and tool_name:
                 started = tool_start_times.pop(f"name:{tool_name}", None)
-            if started is not None:
+            if "duration_ms" not in msg and started is not None:
                 msg["duration_ms"] = max(1, int(round((now - started) * 1000)))
             resp = msg.get("response")
-            msg["verified"] = not (isinstance(resp, dict) and resp.get("status") == "error")
+            is_error = isinstance(resp, dict) and resp.get("status") == "error"
+            is_fallback = isinstance(resp, dict) and resp.get("mode") in {"nyc_corridor_fallback", "gps_street_grid"}
+            msg.setdefault("fallback", is_fallback)
+            msg.setdefault("verified", (not is_error) and (not is_fallback))
+
+
+def _build_demo_user_content(scenario: dict[str, Any]) -> types.Content:
+    parts: list[types.Part] = []
+    img_bytes = load_scenario_image_bytes(scenario["id"])
+    if img_bytes:
+        parts.append(types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"))
+    parts.append(types.Part(text=scenario["prompt"]))
+    return types.Content(role="user", parts=parts)
+
+
+def _demo_model_candidates() -> list[str]:
+    primary = get_demo_model()
+    candidates = [primary]
+    for fb in FALLBACK_DEMO_MODELS:
+        if fb != primary:
+            candidates.append(fb)
+    return candidates
+
+
+def _get_runner_for_demo_model(model_name: str) -> Runner:
+    if model_name == get_demo_model():
+        return demo_runner
+    return Runner(
+        app_name=DEMO_APP_NAME,
+        agent=build_demo_coordinator(model=model_name),
+        session_service=session_service,
+        auto_create_session=True,
+    )
 
 
 @app.get("/health")
@@ -292,7 +380,10 @@ async def list_scenarios() -> dict[str, Any]:
                 "location_query": sc["location_query"],
                 "latitude": sc["latitude"],
                 "longitude": sc["longitude"],
+                "image_url": sc["image_url"],
                 "resident_quote": sc["resident_quote"],
+                "barge_in_prompt": sc["barge_in_prompt"],
+                "barge_in_label": sc["barge_in_label"],
             }
             for sc in DEMO_SCENARIOS.values()
         ]
@@ -304,12 +395,11 @@ async def run_demo_scenario(
     scenario_id: str,
     stream: bool = Query(default=False, description="Stream ADK events live as NDJSON"),
 ) -> Any:
-    """Execute one of the 3 preloaded NYC Field Walk scenarios via live Gemini + Google ADK.
+    """Execute one of the 3 NYC Field Walk scenarios via multimodal Gemini + parallel ADK.
 
-    Allows judges to trigger the complete live Gemini API + ADK tool-calling pipeline
-    (Google Maps detour + live NYC 311 erm2-nwe9 audit + Pydantic escalation brief)
-    with a single click and zero mic or GPS permissions.
-    Pass `?stream=true` to stream each ADK tool call and result live as NDJSON.
+    Attaches the curated street-corner JPEG frame directly into Gemini for real
+    visual hazard inspection, runs Detour + NYC 311 (`erm2-nwe9`) concurrently,
+    and automatically retries / fails over on transient Gemini 503/429 errors.
     """
     scenario = DEMO_SCENARIOS.get(scenario_id)
     if not scenario:
@@ -325,59 +415,108 @@ async def run_demo_scenario(
         )
 
     user_id = "demo-judge"
-    session_id = f"demo-{scenario_id}-{uuid.uuid4().hex[:8]}"
-
-    await session_service.create_session(
-        app_name=DEMO_APP_NAME,
-        user_id=user_id,
-        session_id=session_id,
-    )
+    base_session_id = f"demo-{scenario_id}-{uuid.uuid4().hex[:8]}"
+    user_content = _build_demo_user_content(scenario)
 
     started_event = {
         "type": "demo_started",
         "timestamp": _utc_now(),
-        "session_id": session_id,
+        "session_id": base_session_id,
         "model": get_demo_model(),
         "scenario_id": scenario["id"],
         "title": f"{scenario['title']} — {scenario['subtitle']}",
         "resident_quote": scenario["resident_quote"],
+        "image_url": scenario["image_url"],
+        "barge_in_prompt": scenario["barge_in_prompt"],
+        "barge_in_label": scenario["barge_in_label"],
     }
-
-    user_content = types.Content(
-        role="user",
-        parts=[types.Part(text=scenario["prompt"])],
-    )
 
     if stream:
         async def ndjson_generator():
-            tool_start_times: dict[str, float] = {}
             yield json.dumps(started_event) + "\n"
+            queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+            async def emit_to_queue(msg: dict[str, Any]) -> None:
+                await queue.put(msg)
+
+            async def producer() -> None:
+                token = set_trace_emitter(emit_to_queue)
+                tool_start_times: dict[str, float] = {}
+                candidates = _demo_model_candidates()
+                last_exc: Exception | None = None
+                try:
+                    for idx, model_name in enumerate(candidates):
+                        attempt_session_id = f"{base_session_id}-m{idx}"
+                        await session_service.create_session(
+                            app_name=DEMO_APP_NAME,
+                            user_id=user_id,
+                            session_id=attempt_session_id,
+                        )
+                        runner = _get_runner_for_demo_model(model_name)
+                        try:
+                            async for event in runner.run_async(
+                                user_id=user_id,
+                                session_id=attempt_session_id,
+                                new_message=user_content,
+                            ):
+                                _, messages = _extract_adk_events_payloads(event)
+                                _annotate_tool_timings(messages, tool_start_times)
+                                for msg in messages:
+                                    if msg["type"] in {
+                                        "tool_call",
+                                        "tool_result",
+                                        "agent_text",
+                                        "life_safety_alert",
+                                        "error",
+                                    }:
+                                        await queue.put(msg)
+                            last_exc = None
+                            break
+                        except Exception as exc:
+                            last_exc = exc
+                            if _is_transient_gemini_error(exc) and idx + 1 < len(candidates):
+                                logger.warning(
+                                    "Transient Gemini error on %s (%s); failing over to %s",
+                                    model_name,
+                                    exc,
+                                    candidates[idx + 1],
+                                )
+                                await asyncio.sleep(0.6)
+                                continue
+                            raise
+                    if last_exc is not None:
+                        raise last_exc
+                except Exception as exc:
+                    logger.exception("Streaming demo scenario '%s' failed", scenario_id)
+                    code = "MODEL_UNAVAILABLE" if _is_transient_gemini_error(exc) else "DEMO_STREAM_ERROR"
+                    await queue.put(
+                        {
+                            "type": "error",
+                            "timestamp": _utc_now(),
+                            "code": code,
+                            "message": str(exc),
+                        }
+                    )
+                finally:
+                    reset_trace_emitter(token)
+                    await queue.put({"type": "turn_complete", "timestamp": _utc_now()})
+                    await queue.put(None)
+
+            prod_task = asyncio.create_task(producer())
             try:
-                async for event in demo_runner.run_async(
-                    user_id=user_id,
-                    session_id=session_id,
-                    new_message=user_content,
-                ):
-                    _, messages = _extract_adk_events_payloads(event)
-                    _annotate_tool_timings(messages, tool_start_times)
-                    for msg in messages:
-                        if msg["type"] in {"tool_call", "tool_result", "agent_text", "error"}:
-                            yield json.dumps(msg, default=str) + "\n"
-            except Exception as exc:
-                logger.exception("Streaming demo scenario '%s' failed", scenario_id)
-                yield json.dumps(
-                    {
-                        "type": "error",
-                        "timestamp": _utc_now(),
-                        "code": "DEMO_STREAM_ERROR",
-                        "message": str(exc),
-                    }
-                ) + "\n"
+                while True:
+                    item = await queue.get()
+                    if item is None:
+                        break
+                    yield json.dumps(item, default=str) + "\n"
             finally:
-                yield json.dumps({"type": "turn_complete", "timestamp": _utc_now()}) + "\n"
+                if not prod_task.done():
+                    prod_task.cancel()
+                await asyncio.gather(prod_task, return_exceptions=True)
 
         return StreamingResponse(ndjson_generator(), media_type="application/x-ndjson")
 
+    # Non-streaming JSON contract (with automatic 503 failover)
     trace_events: list[dict[str, Any]] = [started_event]
     tool_start_times: dict[str, float] = {}
     artifacts: dict[str, Any] = {
@@ -386,49 +525,88 @@ async def run_demo_scenario(
         "escalation": None,
     }
     reply_segments: list[str] = []
+    used_model = get_demo_model()
 
+    async def collect_subtool_event(msg: dict[str, Any]) -> None:
+        msg_type = msg.get("type")
+        if msg_type in {"tool_call", "tool_result", "life_safety_alert", "error"}:
+            trace_events.append(msg)
+        if msg_type == "tool_result" and msg.get("artifact_kind"):
+            artifacts[msg["artifact_kind"]] = msg.get("response")
+
+    token = set_trace_emitter(collect_subtool_event)
     try:
-        async for event in demo_runner.run_async(
-            user_id=user_id,
-            session_id=session_id,
-            new_message=user_content,
-        ):
-            _, messages = _extract_adk_events_payloads(event)
-            _annotate_tool_timings(messages, tool_start_times)
-            for msg in messages:
-                msg_type = msg["type"]
-                if msg_type in {"tool_call", "tool_result", "error"}:
-                    trace_events.append(msg)
-                if msg_type == "tool_result" and msg.get("artifact_kind"):
-                    artifacts[msg["artifact_kind"]] = msg.get("response")
-                if msg_type == "agent_text" and not msg.get("partial"):
-                    reply_segments.append(msg["text"])
+        candidates = _demo_model_candidates()
+        last_exc: Exception | None = None
+        for idx, model_name in enumerate(candidates):
+            used_model = model_name
+            attempt_session_id = f"{base_session_id}-u{idx}"
+            await session_service.create_session(
+                app_name=DEMO_APP_NAME,
+                user_id=user_id,
+                session_id=attempt_session_id,
+            )
+            runner = _get_runner_for_demo_model(model_name)
+            try:
+                async for event in runner.run_async(
+                    user_id=user_id,
+                    session_id=attempt_session_id,
+                    new_message=user_content,
+                ):
+                    _, messages = _extract_adk_events_payloads(event)
+                    _annotate_tool_timings(messages, tool_start_times)
+                    for msg in messages:
+                        msg_type = msg["type"]
+                        if msg_type in {"tool_call", "tool_result", "life_safety_alert", "error"}:
+                            trace_events.append(msg)
+                        if msg_type == "tool_result" and msg.get("artifact_kind"):
+                            artifacts[msg["artifact_kind"]] = msg.get("response")
+                        elif msg_type == "composite_triage_result" and isinstance(msg.get("response"), dict):
+                            comp = msg["response"]
+                            for k in ("detour", "audit_311", "escalation"):
+                                if comp.get(k) is not None and artifacts[k] is None:
+                                    artifacts[k] = comp[k]
+                        if msg_type == "agent_text" and not msg.get("partial"):
+                            reply_segments.append(msg["text"])
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+                if _is_transient_gemini_error(exc) and idx + 1 < len(candidates):
+                    logger.warning("Unary demo failover %s -> %s (%s)", model_name, candidates[idx + 1], exc)
+                    trace_events = [started_event]
+                    artifacts = {"detour": None, "audit_311": None, "escalation": None}
+                    reply_segments = []
+                    await asyncio.sleep(0.6)
+                    continue
+                raise
+        if last_exc is not None:
+            raise last_exc
     except Exception as exc:
         logger.exception("Demo scenario '%s' failed", scenario_id)
         raise HTTPException(
             status_code=502,
             detail=f"Gemini ADK live execution failed: {exc}",
         ) from exc
+    finally:
+        reset_trace_emitter(token)
 
     agent_reply = "\n\n".join(seg.strip() for seg in reply_segments if seg.strip())
-    trace_events.append(
-        {
-            "type": "turn_complete",
-            "timestamp": _utc_now(),
-        }
-    )
+    trace_events.append({"type": "turn_complete", "timestamp": _utc_now()})
 
     return {
         "status": "ok",
-        "session_id": session_id,
-        "model": get_demo_model(),
+        "session_id": base_session_id,
+        "model": used_model,
         "scenario": {
             "id": scenario["id"],
             "title": scenario["title"],
             "subtitle": scenario["subtitle"],
             "borough": scenario["borough"],
             "mobility_profile": scenario["mobility_profile"],
+            "image_url": scenario["image_url"],
             "resident_quote": scenario["resident_quote"],
+            "barge_in_prompt": scenario["barge_in_prompt"],
         },
         "agent_reply": agent_reply,
         "trace_events": trace_events,
@@ -438,7 +616,7 @@ async def run_demo_scenario(
 
 @app.websocket("/ws/live/{session_id}")
 async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
-    """Bidirectional WebSocket bridging browser audio/camera/text with ADK run_live()."""
+    """Bidirectional WebSocket bridging browser audio/vision/text with ADK run_live()."""
     await websocket.accept()
 
     if not _has_gemini_api_key():
@@ -470,16 +648,23 @@ async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
 
     live_request_queue = LiveRequestQueue()
     run_config = _build_live_run_config()
+    ws_send_lock = asyncio.Lock()
 
-    await websocket.send_text(
-        json.dumps(
-            {
-                "type": "session_ready",
-                "timestamp": _utc_now(),
-                "session_id": session_id,
-                "model": get_live_model(),
-            }
-        )
+    async def safe_send_json(payload: dict[str, Any]) -> None:
+        async with ws_send_lock:
+            await websocket.send_text(json.dumps(payload, default=str))
+
+    async def safe_send_bytes(data: bytes) -> None:
+        async with ws_send_lock:
+            await websocket.send_bytes(data)
+
+    await safe_send_json(
+        {
+            "type": "session_ready",
+            "timestamp": _utc_now(),
+            "session_id": session_id,
+            "model": get_live_model(),
+        }
     )
 
     async def upstream_client_to_adk() -> None:
@@ -503,6 +688,16 @@ async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
                 try:
                     payload = json.loads(raw_text)
                 except json.JSONDecodeError:
+                    safety = detect_life_safety_emergency(raw_text)
+                    if safety["is_emergency"]:
+                        await safe_send_json(
+                            {
+                                "type": "life_safety_alert",
+                                "timestamp": _utc_now(),
+                                "trigger": safety["trigger"],
+                                "directive": safety["directive"],
+                            }
+                        )
                     live_request_queue.send_content(
                         types.Content(role="user", parts=[types.Part(text=raw_text)])
                     )
@@ -510,10 +705,21 @@ async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
 
                 msg_type = payload.get("type")
                 if msg_type == "ping":
-                    await websocket.send_text(json.dumps({"type": "pong", "timestamp": _utc_now()}))
+                    await safe_send_json({"type": "pong", "timestamp": _utc_now()})
                 elif msg_type == "text":
                     text_value = str(payload.get("text") or "").strip()
                     if text_value:
+                        # Deterministic 911 pre-LLM guardrail before Gemini even responds
+                        safety = detect_life_safety_emergency(text_value)
+                        if safety["is_emergency"]:
+                            await safe_send_json(
+                                {
+                                    "type": "life_safety_alert",
+                                    "timestamp": _utc_now(),
+                                    "trigger": safety["trigger"],
+                                    "directive": safety["directive"],
+                                }
+                            )
                         live_request_queue.send_content(
                             types.Content(role="user", parts=[types.Part(text=text_value)])
                         )
@@ -521,30 +727,36 @@ async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
                     scenario_id = str(payload.get("scenario_id") or "")
                     scenario = DEMO_SCENARIOS.get(scenario_id)
                     if scenario:
-                        await websocket.send_text(
-                            json.dumps(
-                                {
-                                    "type": "demo_started",
-                                    "timestamp": _utc_now(),
-                                    "scenario_id": scenario["id"],
-                                    "title": f"{scenario['title']} — {scenario['subtitle']}",
-                                    "resident_quote": scenario["resident_quote"],
-                                }
-                            )
+                        img_bytes = load_scenario_image_bytes(scenario_id)
+                        await safe_send_json(
+                            {
+                                "type": "demo_started",
+                                "timestamp": _utc_now(),
+                                "scenario_id": scenario["id"],
+                                "title": f"{scenario['title']} — {scenario['subtitle']}",
+                                "resident_quote": scenario["resident_quote"],
+                                "image_url": scenario["image_url"],
+                                "barge_in_prompt": scenario["barge_in_prompt"],
+                                "barge_in_label": scenario["barge_in_label"],
+                                "vision_injected": bool(img_bytes),
+                            }
                         )
+                        # Stream real NYC street-hazard JPEG directly into Gemini Live API!
+                        if img_bytes:
+                            live_request_queue.send_realtime(
+                                types.Blob(mime_type="image/jpeg", data=img_bytes)
+                            )
                         live_request_queue.send_content(
                             types.Content(role="user", parts=[types.Part(text=scenario["prompt"])])
                         )
                     else:
-                        await websocket.send_text(
-                            json.dumps(
-                                {
-                                    "type": "error",
-                                    "timestamp": _utc_now(),
-                                    "code": "UNKNOWN_SCENARIO",
-                                    "message": f"Unknown demo scenario: {scenario_id}",
-                                }
-                            )
+                        await safe_send_json(
+                            {
+                                "type": "error",
+                                "timestamp": _utc_now(),
+                                "code": "UNKNOWN_SCENARIO",
+                                "message": f"Unknown demo scenario: {scenario_id}",
+                            }
                         )
                 elif msg_type == "image":
                     b64_data = str(payload.get("data") or "")
@@ -568,13 +780,16 @@ async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
                             continue
                         gps_note = (
                             f"[Resident GPS Update] Current coordinates: {lat_f:.6f}, {lng_f:.6f}. "
-                            "Use these coordinates if the resident describes a hazard right here."
+                            "Pass these exact latitude and longitude into triage_nyc_street_hazard "
+                            "so detour and 311 checks run in parallel."
                         )
                         live_request_queue.send_content(
                             types.Content(role="user", parts=[types.Part(text=gps_note)])
                         )
         except WebSocketDisconnect:
             logger.info("Client disconnected WebSocket session=%s", session_id)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             logger.exception("Upstream WebSocket error session=%s", session_id)
         finally:
@@ -582,6 +797,7 @@ async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
 
     async def downstream_adk_to_client() -> None:
         tool_start_times: dict[str, float] = {}
+        token = set_trace_emitter(safe_send_json)
         try:
             async for event in live_runner.run_live(
                 user_id=user_id,
@@ -592,9 +808,11 @@ async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
                 audio_chunks, json_messages = _extract_adk_events_payloads(event)
                 _annotate_tool_timings(json_messages, tool_start_times)
                 for chunk in audio_chunks:
-                    await websocket.send_bytes(chunk)
+                    await safe_send_bytes(chunk)
                 for msg in json_messages:
-                    await websocket.send_text(json.dumps(msg, default=str))
+                    if msg["type"] == "composite_triage_result":
+                        continue
+                    await safe_send_json(msg)
                     if msg["type"] == "error" and msg.get("code") in {
                         "SAFETY",
                         "PROHIBITED_CONTENT",
@@ -609,19 +827,20 @@ async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
             raise
         except Exception as exc:
             logger.exception("Downstream run_live error session=%s", session_id)
+            code = "MODEL_UNAVAILABLE" if _is_transient_gemini_error(exc) else "LIVE_STREAM_ERROR"
             try:
-                await websocket.send_text(
-                    json.dumps(
-                        {
-                            "type": "error",
-                            "timestamp": _utc_now(),
-                            "code": "LIVE_STREAM_ERROR",
-                            "message": str(exc),
-                        }
-                    )
+                await safe_send_json(
+                    {
+                        "type": "error",
+                        "timestamp": _utc_now(),
+                        "code": code,
+                        "message": str(exc),
+                    }
                 )
             except Exception:
                 pass
+        finally:
+            reset_trace_emitter(token)
 
     upstream_task = asyncio.create_task(upstream_client_to_adk(), name=f"ws-upstream-{session_id}")
     downstream_task = asyncio.create_task(downstream_adk_to_client(), name=f"ws-downstream-{session_id}")
@@ -631,19 +850,56 @@ async def websocket_live_agent(websocket: WebSocket, session_id: str) -> None:
             return_when=asyncio.FIRST_COMPLETED,
         )
         if upstream_task in done and downstream_task in pending:
-            # Client disconnected: close ADK queue, give downstream one turn to exit cleanly,
-            # then cancel immediately since the client WebSocket is already closed.
             live_request_queue.close()
             await asyncio.sleep(0)
             if not downstream_task.done():
                 downstream_task.cancel()
             await asyncio.gather(downstream_task, return_exceptions=True)
         elif downstream_task in done and upstream_task in pending:
-            # Downstream finished first: keep upstream open until client disconnects
-            await upstream_task
+            # Downstream Live API stream ended or errored: NEVER leave a zombie socket
+            # swallowing client audio forever — close cleanly after flushing pending error frame.
+            upstream_task.cancel()
+            await asyncio.gather(upstream_task, return_exceptions=True)
+            try:
+                await websocket.close(code=1000, reason="Live agent stream ended")
+            except Exception:
+                pass
+    except asyncio.CancelledError:
+        logger.info("WebSocket session cancelled during teardown session=%s", session_id)
     finally:
         live_request_queue.close()
         for task in (upstream_task, downstream_task):
             if not task.done():
                 task.cancel()
-        await asyncio.gather(upstream_task, downstream_task, return_exceptions=True)
+        try:
+            await asyncio.gather(upstream_task, downstream_task, return_exceptions=True)
+        except asyncio.CancelledError:
+            pass
+        try:
+            await session_service.delete_session(
+                app_name=LIVE_APP_NAME,
+                user_id=user_id,
+                session_id=session_id,
+            )
+        except Exception:
+            pass
+
+
+# Production Single-Origin SPA Static Mounting (when frontend/dist is built)
+FRONTEND_DIST_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+if FRONTEND_DIST_DIR.is_dir():
+    assets_dir = FRONTEND_DIST_DIR / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="frontend-assets")
+    scenarios_dir = FRONTEND_DIST_DIR / "scenarios"
+    if scenarios_dir.is_dir():
+        app.mount("/scenarios", StaticFiles(directory=scenarios_dir), name="frontend-scenarios")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str) -> Any:
+        if full_path in {"api", "ws"} or full_path.startswith(("api/", "ws/", "health")):
+            raise HTTPException(status_code=404, detail="Not found")
+        candidate = (FRONTEND_DIST_DIR / full_path).resolve()
+        if full_path and candidate.is_file() and FRONTEND_DIST_DIR in candidate.parents:
+            return FileResponse(candidate)
+        return FileResponse(FRONTEND_DIST_DIR / "index.html")
