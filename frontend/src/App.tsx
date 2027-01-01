@@ -176,7 +176,40 @@ export function App() {
             </div>
           )}
 
-          {/* Flush Field Walks Index Stratum */}
+          {/* Compact Civic Orientation & How-To-Use Band */}
+          <section
+            aria-label="About Mamdani Signal"
+            className="border-b border-[#D8D2C5] bg-[#EFECE3]/55 px-4 py-4 sm:px-6 lg:px-7"
+          >
+            <h2 className="text-folio-heading text-[#141926]">
+              Navigate blocked NYC streets and escalate chronic 311 failures
+            </h2>
+            <p className="text-folio-body mt-1 max-w-[72ch] text-[#3E485C]">
+              Speak or share a camera frame when a curb ramp, bike lane, or sidewalk is blocked.
+              Mamdani Signal speaks an accessible detour, checks live NYC 311 closure history, and
+              compiles a ready-to-send City Hall escalation brief.
+            </p>
+            <ol className="mt-3 grid grid-cols-1 gap-2 border-t border-[#D8D2C5] pt-3 sm:grid-cols-3 sm:gap-5">
+              <li className="text-folio-sm text-[#3E485C]">
+                <span className="tabular-nums-strict font-semibold text-[#141926]">1. Start: </span>
+                Click any street demo below (no mic needed) or press Speak.
+              </li>
+              <li className="text-folio-sm text-[#3E485C]">
+                <span className="tabular-nums-strict font-semibold text-[#141926]">
+                  2. Detour &amp; audit:{' '}
+                </span>
+                Hear a safe route while live NYC 311 tickets stream in.
+              </li>
+              <li className="text-folio-sm text-[#3E485C]">
+                <span className="tabular-nums-strict font-semibold text-[#141926]">
+                  3. Reroute or send:{' '}
+                </span>
+                Interrupt mid-sentence to reroute, or copy and email the brief.
+              </li>
+            </ol>
+          </section>
+
+          {/* Flush Live Street Demo Index Stratum */}
           <DemoBar
             scenarios={scenarios}
             activeScenarioId={activeScenarioId}
@@ -218,7 +251,11 @@ export function App() {
             </div>
 
             <div id="civic-dossier-anchor" className="min-w-0">
-              <BriefCard artifacts={artifacts} />
+              <BriefCard
+                artifacts={artifacts}
+                demoRunning={demoRunning}
+                onStartSampleDemo={() => runDemoScenario('curb-cut-14th')}
+              />
             </div>
           </div>
         </CivicErrorBoundary>

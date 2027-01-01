@@ -187,7 +187,7 @@ Depth is expressed through Impressionist **surface-temperature stepping** (`#F6F
 
 ## Voice & Content Strategy
 
-Direct, authoritative, sentence-case NYC civic copy. No buzzwords, no tracked uppercase eyebrow kickers, no decorative numbering (`01`/`02`/`03` or `1`/`2`/`3` circles), no fake `LIVE` indicator dots, and no non-interactive badge clutter.
+Direct, authoritative, sentence-case NYC civic copy. No buzzwords, no tracked uppercase eyebrow kickers, no decorative numbering (`01`/`02`/`03` or `1`/`2`/`3` circles), no fake `LIVE` indicator dots, and no non-interactive badge clutter. Every workspace must still open with a compact plain-language orientation stating **what the tool does** and **how to start in 3 seconds**, and every clickable index cell must carry a clear action cue (such as `Run demo ->` + `cursor-pointer`) so de-badging never makes interactive buttons look like static text.
 
 ## Components
 
@@ -198,8 +198,10 @@ Direct, authoritative, sentence-case NYC civic copy. No buzzwords, no tracked up
 
 ## Do's and Don'ts
 
+- **Do** include a concise top-of-folio orientation explaining what the app solves and the 1-2-3 flow, plus explicit clickable cues (`Run demo ->`) on interactive index items.
 - **Do** keep `#B81A1A` Vermilion strictly reserved for 911 life-safety triggers and banners.
 - **Do** use `Public Sans` with `.tabular-nums-strict` for all numerals, coordinates, timestamps, and JSON payloads.
 - **Do** maintain `>= 44px` outdoor touch targets and `>= 13px` typography across every viewport.
+- **Don't** sacrifice interactive affordances or plain-language onboarding when stripping away decorative chips and badges.
 - **Don't** reintroduce `.civic-card` drop-shadow boxes, nested bordered sub-cards, or `border-double` borders.
 - **Don't** add a 3rd monospace font, uppercase tracked eyebrow labels, decorative non-interactive pills/chips, or idle spinning neon rings.

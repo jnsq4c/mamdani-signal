@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertOctagon,
+  ArrowRight,
   Check,
   ChevronDown,
   ChevronUp,
@@ -14,6 +15,8 @@ import { renderInlineTokens } from '../utils/inlineText';
 
 interface BriefCardProps {
   artifacts: CivicArtifacts;
+  demoRunning?: boolean;
+  onStartSampleDemo?: () => void;
 }
 
 async function copyTextSafely(text: string): Promise<boolean> {
@@ -227,7 +230,11 @@ function FormattedEscalationLetter({
   );
 }
 
-export function BriefCard({ artifacts }: BriefCardProps) {
+export function BriefCard({
+  artifacts,
+  demoRunning = false,
+  onStartSampleDemo,
+}: BriefCardProps) {
   const [copiedBrief, setCopiedBrief] = useState(false);
   const [copiedPacket, setCopiedPacket] = useState(false);
   const [showAllTickets, setShowAllTickets] = useState(false);
@@ -374,11 +381,27 @@ export function BriefCard({ artifacts }: BriefCardProps) {
             </div>
           </div>
 
-          <div className="px-4 py-6 sm:px-6 lg:px-7">
-            <p className="text-folio-sm text-[#3E485C]">
-              Choose a field walk above to hear Gemini Live inspect the street frame and assemble
-              this dossier in real time.
-            </p>
+          <div className="flex flex-col items-start justify-between gap-4 px-4 py-6 sm:flex-row sm:items-center sm:px-6 lg:px-7">
+            <div className="min-w-0 max-w-[52ch]">
+              <p className="text-folio-body font-semibold text-[#141926]">
+                Ready for your first street report
+              </p>
+              <p className="text-folio-sm mt-1 text-[#3E485C]">
+                As soon as you launch a demo or report a hazard, this sheet fills with your
+                accessible detour, live NYC 311 tickets, and a ready-to-send City Hall brief.
+              </p>
+            </div>
+            {onStartSampleDemo && (
+              <button
+                type="button"
+                disabled={demoRunning}
+                onClick={onStartSampleDemo}
+                className="text-folio-sm inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[2px] bg-[#004D9E] px-4 font-semibold text-[#FCFBF7] transition-[background-color,opacity] duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#003C7A] disabled:cursor-wait disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#004D9E]"
+              >
+                <span>Try the 14th St demo</span>
+                <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
       ) : (

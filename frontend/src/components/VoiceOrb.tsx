@@ -48,7 +48,7 @@ interface OrbVisualState {
 const ORB_STATES: Record<AgentVoiceState | '911', OrbVisualState> = {
   idle: {
     label: 'Standby',
-    sublabel: 'Tap Speak for hands-free voice, type below, or choose a field walk above.',
+    sublabel: 'Press Speak to report a blocked street aloud, type a hazard below, or click any street demo above.',
     stateTextColor: 'text-[#3E485C]',
     coreGradient: 'radial-gradient(circle at 34% 28%, #2A364E 0%, #141926 78%)',
     fieldColor: () => 'radial-gradient(circle, rgba(20, 25, 38, 0.11) 0%, rgba(20, 25, 38, 0) 72%)',
@@ -409,7 +409,7 @@ export function VoiceOrb({
         >
           {transcripts.length === 0 ? (
             <p className="text-folio-sm py-3 text-[#3E485C]">
-              Select a field walk above to hear Gemini Live inspect the street scene, or press{' '}
+              Click any street demo above to hear Gemini Live inspect the street scene, or press{' '}
               <strong className="font-semibold text-[#141926]">Speak</strong> or type below.
             </p>
           ) : (
