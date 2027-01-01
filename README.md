@@ -2,6 +2,8 @@
 
 **Voice-First Multimodal NYC Civic Field Agent** — a solo entry for the **"Build the future with the Gemini API"** New Year Virtual Hackathon (Focus Area: *Communities and Daily Life*).
 
+> **Live Deployment (Zero-Login Judge Access):** [https://mamdani-signal.cloud.run](https://mamdani-signal.cloud.run) *(Cloud Run default URL: [https://mamdani-signal-246616685031.us-west2.run.app](https://mamdani-signal-246616685031.us-west2.run.app))* · **Visual Design System:** [DESIGN.md](DESIGN.md)
+
 Mamdani Signal is a mobile-first, hands-free multimodal field agent built for New York City residents — wheelchair users, cyclists, pedestrians, and parents with strollers — to navigate around and escalate street-level accessibility and infrastructure hazards in real time.
 
 Instead of a passive map dashboard or a multi-page 311 form, residents speak naturally while pointing their camera at a hazard (or tap a **1-Click Live Field Walk** with zero mic/GPS permissions required). The **Gemini Live API** (`gemini-4-live`) inspects the live street-corner JPEG frame, speaks back in real time over 24kHz PCM audio with instant mid-sentence **barge-in rerouting**, enforces a **deterministic server-side 911 life-safety guardrail**, and dispatches concurrent **Google ADK** civic tools via `asyncio.gather`:
@@ -22,7 +24,7 @@ flowchart LR
     PAR -->|"Parallel Branch 1"| GEO["maps_geo.py<br/>Google Maps / NYC Open Data GIS + Barge-In Reroute"]
     PAR -->|"Parallel Branch 2"| NYC["nyc_311.py<br/>Filtered NYC 311 Audit (erm2-nwe9)"]
     PAR -->|"Grounded Output"| ESC["escalation.py<br/>Verified 311 Packet, Ticket Citations & Mailto Brief"]
-    COORD -->|"24kHz PCM Audio +<br/>Live JSON Parallel Agent Trace"| UI["Vignelli / MTA React UI<br/>(DemoBar, VoiceOrb + Vision Frame, AgentTrace, BriefCard)"]
+    COORD -->|"24kHz PCM Audio +<br/>Live JSON Parallel Agent Trace"| UI["Sunlit Architectural Civic Folio UI<br/>(DemoBar, VoiceOrb + Vision Plate, AgentTrace, BriefCard)"]
 ```
 
 ---
