@@ -2,19 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertOctagon,
-  Building2,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
   ExternalLink,
-  Eye,
-  FileText,
-  History,
   Mail,
-  MapPin,
-  Navigation,
-  ShieldAlert,
 } from 'lucide-react';
 import type { CivicArtifacts } from '../types';
 import { renderInlineTokens } from '../utils/inlineText';
@@ -55,6 +48,15 @@ interface ParsedLetter {
   footer: string;
 }
 
+function toSentenceCaseLabel(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return trimmed;
+  if (trimmed === trimmed.toUpperCase() && trimmed.length > 3) {
+    return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+  }
+  return trimmed;
+}
+
 function parseFormalLetterMarkdown(markdown: string): ParsedLetter {
   const lines = markdown.split('\n');
   let subject = '';
@@ -80,7 +82,10 @@ function parseFormalLetterMarkdown(markdown: string): ParsedLetter {
 
     const metaMatch = !currentSection ? line.match(/^\*\*([^*]+?):\*\*\s*(.+)$/) : null;
     if (metaMatch) {
-      metadata.push({ label: metaMatch[1].trim(), value: metaMatch[2].trim() });
+      metadata.push({
+        label: toSentenceCaseLabel(metaMatch[1]),
+        value: metaMatch[2].trim(),
+      });
       continue;
     }
 
@@ -122,31 +127,27 @@ function FormattedEscalationLetter({
   const hiddenCount = Math.max(0, parsed.sections.length - 1);
 
   return (
-    <div className="border border-[#D5D2C9] bg-[#F7F6F2]">
-      <div className="flex items-center justify-between gap-2 border-b border-[#D5D2C9] bg-[#111315] px-3.5 py-2 text-white">
-        <span className="mono-code text-[10px] font-bold uppercase tracking-[0.12em]">
-          Formal Civic Escalation Memorandum
+    <article className="border-t border-[#141926] pt-5">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <span className="text-folio-sm font-semibold text-[#3E485C]">
+          Formal civic escalation memorandum
         </span>
-        <span className="mono-code whitespace-nowrap text-[10px] font-medium text-white/75">
-          Copy / Email Draft
-        </span>
+        <span className="text-folio-sm text-[#3E485C]">Ready to copy or email</span>
       </div>
 
-      <div className="space-y-3 bg-white p-3.5 sm:p-4">
+      <div className="space-y-4">
         {parsed.subject && (
-          <h4 className="border-b-2 border-[#111315] pb-2.5 text-sm font-bold leading-snug text-[#111315]">
+          <h4 className="text-folio-heading border-b border-[#D8D2C5] pb-3 text-[#141926]">
             {renderInlineTokens(parsed.subject)}
           </h4>
         )}
 
         {parsed.metadata.length > 0 && (
-          <dl className="grid grid-cols-1 gap-y-1.5 border-b border-[#E4E1D8] pb-3 text-xs sm:grid-cols-[155px_1fr] sm:gap-x-3">
+          <dl className="grid grid-cols-1 gap-y-2 border-b border-[#D8D2C5] pb-4 sm:grid-cols-[152px_1fr] sm:gap-x-4">
             {parsed.metadata.map((item, idx) => (
               <div key={idx} className="contents">
-                <dt className="mono-code text-[10px] font-bold uppercase tracking-wider text-[#42464D] sm:pt-0.5">
-                  {item.label}
-                </dt>
-                <dd className="leading-relaxed text-[#111315]">
+                <dt className="text-folio-sm font-semibold text-[#3E485C]">{item.label}</dt>
+                <dd className="text-folio-sm tabular-nums-strict text-[#141926]">
                   {renderInlineTokens(item.value)}
                 </dd>
               </div>
@@ -154,26 +155,32 @@ function FormattedEscalationLetter({
           </dl>
         )}
 
-        <div className="space-y-3">
+        <div className="space-y-5">
           {visibleSections.map((section, idx) => (
-            <div key={idx} className="space-y-1.5">
-              <div className="mono-code text-[11px] font-bold uppercase tracking-[0.08em] text-[#0052A5]">
+            <div key={idx} className="space-y-2">
+              <h5 className="font-editorial text-folio-body border-t border-[#D8D2C5] pt-3 font-medium italic text-[#141926] first:border-t-0 first:pt-0">
                 {renderInlineTokens(section.heading)}
-              </div>
+              </h5>
 
               {section.paragraphs.map((paragraph, pIdx) => (
-                <p key={pIdx} className="text-xs leading-relaxed text-[#111315]">
+                <p
+                  key={pIdx}
+                  className="text-folio-editorial max-w-[64ch] text-[#141926]"
+                >
                   {renderInlineTokens(paragraph)}
                 </p>
               ))}
 
               {section.bullets.length > 0 && (
-                <ul className="space-y-1.5 pt-0.5">
+                <ul className="max-w-[64ch] space-y-2 pt-1">
                   {section.bullets.map((bullet, bIdx) => (
-                    <li key={bIdx} className="flex items-start gap-2 text-xs leading-relaxed text-[#111315]">
+                    <li
+                      key={bIdx}
+                      className="text-folio-editorial flex items-start gap-2.5 text-[#141926]"
+                    >
                       <span
                         aria-hidden="true"
-                        className="mt-1.5 h-1.5 w-1.5 shrink-0 bg-[#111315]"
+                        className="mt-2.5 h-1.5 w-1.5 shrink-0 bg-[#141926]"
                       />
                       <span>{renderInlineTokens(bullet)}</span>
                     </li>
@@ -185,35 +192,38 @@ function FormattedEscalationLetter({
         </div>
 
         {expanded && parsed.footer && (
-          <p className="border-t border-[#E4E1D8] pt-2.5 text-[11px] italic text-[#42464D]">
+          <p className="text-folio-sm border-t border-[#D8D2C5] pt-3 italic text-[#3E485C]">
             {parsed.footer}
           </p>
         )}
 
         {hiddenCount > 0 && (
-          <div className="border-t border-[#E4E1D8] pt-2">
+          <div className="border-t border-[#D8D2C5] pt-3">
             <button
               type="button"
               aria-expanded={expanded}
               onClick={onToggleExpand}
-              className="mono-code inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-sm border border-[#D5D2C9] bg-[#F7F6F2] px-3 text-xs font-bold uppercase tracking-wider text-[#111315] transition-colors hover:border-[#111315] hover:bg-[#ECEAE2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0052A5]"
+              className="text-folio-sm inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[2px] border border-[#7A766C] bg-[#FCFBF7] px-4 font-semibold text-[#141926] transition-[background-color,border-color] duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-[#141926] hover:bg-[#EFECE3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#004D9E]"
             >
               {expanded ? (
                 <>
-                  <ChevronUp className="h-4 w-4 shrink-0" />
-                  <span>Collapse Full Letter</span>
+                  <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Collapse full letter</span>
                 </>
               ) : (
                 <>
-                  <ChevronDown className="h-4 w-4 shrink-0" />
-                  <span>Read Full Escalation Letter (+{hiddenCount} Sections)</span>
+                  <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Read full escalation letter (+{hiddenCount}{' '}
+                    {hiddenCount === 1 ? 'section' : 'sections'})
+                  </span>
                 </>
               )}
             </button>
           </div>
         )}
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -287,7 +297,7 @@ export function BriefCard({ artifacts }: BriefCardProps) {
     relevantCount > 0 ? Math.round((relevantClosed / relevantCount) * 100) : 0;
 
   const radiusLabel = `${audit311?.query_metadata?.radius_meters ?? 150}m`;
-  const daysLabel = `${audit311?.query_metadata?.days_back ?? 90}d`;
+  const daysLabel = `${audit311?.query_metadata?.days_back ?? 90} days`;
 
   const displayedSamples = audit311?.recent_samples
     ? showAllTickets
@@ -296,39 +306,35 @@ export function BriefCard({ artifacts }: BriefCardProps) {
     : [];
 
   return (
-    <section
-      aria-label="Live NYC Civic Field Brief"
-      className="civic-card flex flex-col gap-4 rounded-sm p-4 sm:gap-5 sm:p-5"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#111315] pb-3">
+    <section aria-label="Civic dossier" className="bg-[#FCFBF7]">
+      {/* Folio Header */}
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#D8D2C5] px-4 py-3.5 sm:px-6 lg:px-7">
         <div className="min-w-0">
-          <h2 className="text-lg font-bold tracking-[-0.02em] text-[#111315]">
-            Civic Action Dossier
-          </h2>
-          <p className="text-xs text-[#42464D]">
-            Parallel ADK verification: accessible detour, filtered street 311 audit &amp; municipal brief.
+          <h2 className="text-folio-heading text-[#141926]">Civic dossier</h2>
+          <p className="text-folio-sm mt-0.5 text-[#3E485C]">
+            Accessible detour, filtered street 311 audit, and municipal escalation brief
           </p>
         </div>
 
         {packet && (
-          <span className="mono-code shrink-0 whitespace-nowrap rounded-sm border border-[#0052A5]/40 bg-[#EBF3FB] px-2.5 py-1 text-xs font-bold text-[#0052A5]">
+          <span className="text-folio-sm tabular-nums-strict shrink-0 whitespace-nowrap font-semibold text-[#3E485C]">
             {packet.packet_id}
           </span>
         )}
       </div>
 
-      {/* Critical 911 Life-Safety Banner (if packet generated after 911 confirmation) */}
+      {/* Critical 911 Life-Safety Notice inside packet (strictly Vermilion #B81A1A) */}
       {packet?.life_safety_alert && (
         <div
           role="alert"
-          className="flex items-start gap-3 border border-[#C81E1E] border-l-4 bg-[#FDF0F0] p-3.5 text-[#8E1515]"
+          className="flex items-start gap-3 border-b border-[#D8D2C5] border-l-[3px] border-l-[#B81A1A] bg-[#FBEFEF] px-4 py-4 text-[#B81A1A] sm:px-6 lg:px-7"
         >
-          <AlertOctagon className="mt-0.5 h-5 w-5 shrink-0 text-[#C81E1E]" />
-          <div>
-            <div className="text-sm font-bold uppercase tracking-wide">
-              Immediate 911 Life-Safety Triage Triggered
+          <AlertOctagon className="mt-0.5 h-5 w-5 shrink-0 text-[#B81A1A]" aria-hidden="true" />
+          <div className="min-w-0">
+            <div className="text-folio-body font-semibold text-[#B81A1A]">
+              Immediate 911 life-safety triage triggered
             </div>
-            <p className="mt-0.5 text-xs leading-relaxed">
+            <p className="text-folio-sm mt-1 text-[#141926]">
               Move to a safe distance and call <strong>911</strong> immediately. Use the civic brief
               below only after emergency responders are dispatched.
             </p>
@@ -337,96 +343,79 @@ export function BriefCard({ artifacts }: BriefCardProps) {
       )}
 
       {!hasAnyArtifact ? (
-        <div className="border border-dashed border-[#D5D2C9] bg-[#F7F6F2] p-4 sm:p-6">
-          <div className="grid grid-cols-1 divide-y divide-[#D5D2C9] border border-[#D5D2C9] bg-white sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-            <div className="p-3.5">
-              <div className="flex items-center gap-2">
-                <span className="mono-code inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#007A3D] text-xs font-bold text-white">
-                  1
-                </span>
-                <span className="text-xs font-bold uppercase tracking-wide text-[#111315]">
-                  Safe Detour
-                </span>
-              </div>
-              <p className="mt-2 text-xs leading-relaxed text-[#42464D]">
-                Curb-ramp &amp; bike-safe bypass with instant mid-sentence barge-in rerouting.
+        <div className="divide-y divide-[#D8D2C5]">
+          <div className="grid grid-cols-1 divide-y divide-[#D8D2C5] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+            <div className="px-4 py-5 sm:px-6 lg:px-7">
+              <h3 className="font-editorial text-folio-body font-medium text-[#141926]">
+                Accessible detour
+              </h3>
+              <p className="text-folio-sm mt-1.5 text-[#3E485C]">
+                Curb-ramp and bike-safe bypass with instant mid-sentence barge-in rerouting.
               </p>
             </div>
 
-            <div className="p-3.5">
-              <div className="flex items-center gap-2">
-                <span className="mono-code inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#9A5700] text-xs font-bold text-white">
-                  2
-                </span>
-                <span className="text-xs font-bold uppercase tracking-wide text-[#111315]">
-                  Filtered 311 Audit
-                </span>
-              </div>
-              <p className="mt-2 text-xs leading-relaxed text-[#42464D]">
-                90-day live{' '}
-                <code className="mono-code rounded-sm bg-[#F0EFEA] px-1 py-0.5 text-[11px] font-semibold text-[#111315]">
-                  erm2-nwe9
-                </code>{' '}
-                street &amp; accessibility closure check.
+            <div className="px-4 py-5 sm:px-6 lg:px-7">
+              <h3 className="font-editorial text-folio-body font-medium text-[#141926]">
+                Filtered 311 audit
+              </h3>
+              <p className="text-folio-sm mt-1.5 text-[#3E485C]">
+                90-day live NYC Open Data (erm2-nwe9) street and accessibility closure ledger.
               </p>
             </div>
 
-            <div className="p-3.5">
-              <div className="flex items-center gap-2">
-                <span className="mono-code inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#0052A5] text-xs font-bold text-white">
-                  3
-                </span>
-                <span className="text-xs font-bold uppercase tracking-wide text-[#111315]">
-                  Civic Brief
-                </span>
-              </div>
-              <p className="mt-2 text-xs leading-relaxed text-[#42464D]">
-                Verified 311 portal link plus Community Board, Council &amp; Mayor&apos;s Office memo.
+            <div className="px-4 py-5 sm:px-6 lg:px-7">
+              <h3 className="font-editorial text-folio-body font-medium text-[#141926]">
+                Civic escalation brief
+              </h3>
+              <p className="text-folio-sm mt-1.5 text-[#3E485C]">
+                Verified 311 portal link plus Community Board, Council, and Mayor&apos;s Office
+                memorandum.
               </p>
             </div>
           </div>
 
-          <p className="mt-4 text-center text-xs font-medium text-[#42464D]">
-            Tap any <strong className="text-[#111315]">Simulate Field Walk</strong> route above to
-            hear Gemini Live inspect the street scene and populate this dossier.
-          </p>
+          <div className="px-4 py-6 sm:px-6 lg:px-7">
+            <p className="text-folio-sm text-[#3E485C]">
+              Choose a field walk above to hear Gemini Live inspect the street frame and assemble
+              this dossier in real time.
+            </p>
+          </div>
         </div>
       ) : (
-        <div className="space-y-4 sm:space-y-5">
-          {/* SECTION 1: IMMEDIATE ACCESSIBLE DETOUR (or honest Error Plaque if location unresolved) */}
+        <div className="divide-y divide-[#D8D2C5]">
+          {/* STRATUM 1: IMMEDIATE ACCESSIBLE DETOUR (Kelly 3px Viridian Bar + Daylight Wash) */}
           {detour && detour.status === 'error' ? (
             <div
               role="alert"
-              className="flex items-start gap-3 border border-[#C81E1E] border-t-[4px] border-t-[#C81E1E] bg-[#FDF0F0] p-4 text-xs text-[#8E1515]"
+              className="flex items-start gap-3 border-t-[3px] border-t-[#962B19] bg-[#FBF0EC] px-4 py-5 text-[#962B19] sm:px-6 lg:px-7"
             >
-              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#C81E1E]" />
-              <div>
-                <div className="font-bold uppercase tracking-wide">
-                  Location Could Not Be Verified ({detour.intersection})
+              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#962B19]" aria-hidden="true" />
+              <div className="min-w-0">
+                <div className="text-folio-body font-semibold text-[#962B19]">
+                  Location could not be verified ({detour.intersection})
                 </div>
-                <p className="mt-1 leading-relaxed">{detour.detour_summary}</p>
+                <p className="text-folio-sm mt-1 text-[#141926]">{detour.detour_summary}</p>
               </div>
             </div>
           ) : (
             detour && (
-              <div className="border border-[#007A3D]/40 border-t-[4px] border-t-[#007A3D] bg-[#EBF7F0]/55 p-4">
+              <div className="border-t-[3px] border-t-[#006633] bg-[#EDF6F0] px-4 py-5 sm:px-6 lg:px-7">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-[0.1em] text-[#006130]">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Navigation className="h-3.5 w-3.5 shrink-0" />
-                        <span>Immediate Accessible Detour</span>
+                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                      <span className="text-folio-sm font-semibold text-[#006633]">
+                        Immediate accessible detour
                       </span>
                       {detour.avoid_street && (
-                        <span className="mono-code rounded-sm bg-[#9A5700] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        <span className="text-folio-sm font-semibold text-[#7E4500]">
                           Rerouted · Avoids {detour.avoid_street}
                         </span>
                       )}
                     </div>
-                    <h3 className="mt-1 text-base font-bold text-[#111315] sm:text-lg">
+                    <h3 className="text-folio-heading mt-1 text-[#141926]">
                       {detour.intersection}
                     </h3>
-                    <p className="mono-code mt-0.5 text-[11px] text-[#42464D]">
+                    <p className="text-folio-sm tabular-nums-strict mt-1 text-[#3E485C]">
                       {detour.resolved_address} · {detour.latitude.toFixed(4)},{' '}
                       {detour.longitude.toFixed(4)}
                       {detour.data_source ? ` · ${detour.data_source}` : ''}
@@ -434,35 +423,38 @@ export function BriefCard({ artifacts }: BriefCardProps) {
                   </div>
 
                   {detour.google_maps_detour_url && (
-                    <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-                      <span className="mono-code inline-flex min-h-[44px] items-center whitespace-nowrap rounded-sm border border-[#007A3D]/40 bg-white px-3 text-xs font-bold text-[#006130]">
+                    <div className="flex flex-wrap items-center gap-3 sm:shrink-0">
+                      <span className="text-folio-sm tabular-nums-strict font-semibold text-[#006633]">
                         ~{detour.detour_distance_meters}m · {detour.detour_duration_minutes} min
                       </span>
                       <a
                         href={detour.google_maps_detour_url}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-sm bg-[#007A3D] px-3.5 text-xs font-bold uppercase tracking-wide text-white transition-colors hover:bg-[#006130] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#007A3D]"
+                        className="text-folio-sm inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-[2px] bg-[#006633] px-4 font-semibold text-[#FCFBF7] transition-[background-color] duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#004D26] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#004D9E]"
                       >
                         <span>Open in Maps</span>
-                        <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                        <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />
                       </a>
                     </div>
                   )}
                 </div>
 
-                <p className="mt-3 text-sm font-medium leading-relaxed text-[#111315]">
+                <p className="text-folio-body mt-4 max-w-[64ch] font-medium text-[#141926]">
                   {detour.detour_summary}
                 </p>
 
                 {detour.detour_steps.length > 0 && (
-                  <ol className="mt-3 space-y-2 border-t border-[#007A3D]/20 pt-3">
+                  <ol className="mt-4 space-y-2 border-t border-[#006633]/20 pt-4">
                     {detour.detour_steps.map((step, idx) => (
-                      <li key={idx} className="flex items-start gap-2.5 text-xs leading-relaxed text-[#111315]">
-                        <span className="mono-code mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#007A3D] text-[11px] font-bold text-white">
-                          {idx + 1}
+                      <li
+                        key={idx}
+                        className="text-folio-body flex items-baseline gap-3 text-[#141926]"
+                      >
+                        <span className="text-folio-sm tabular-nums-strict shrink-0 font-semibold text-[#006633]">
+                          {idx + 1}.
                         </span>
-                        <span className="pt-0.5 font-medium">{step}</span>
+                        <span className="min-w-0 max-w-[62ch]">{step}</span>
                       </li>
                     ))}
                   </ol>
@@ -471,171 +463,149 @@ export function BriefCard({ artifacts }: BriefCardProps) {
             )
           )}
 
-          {/* LIVE VISUAL EVIDENCE CONFIRMED BY GEMINI VISION */}
+          {/* GEMINI LIVE VISION VERIFICATION CALLOUT */}
           {packet?.visual_evidence && (
-            <div className="flex items-start gap-2.5 border border-[#0052A5]/35 border-l-4 border-l-[#0052A5] bg-[#EBF3FB]/60 px-3.5 py-2.5 text-xs">
-              <Eye className="mt-0.5 h-4 w-4 shrink-0 text-[#0052A5]" />
-              <div>
-                <span className="mono-code text-[10px] font-bold uppercase tracking-[0.1em] text-[#0052A5]">
-                  Gemini Live Vision Verification
-                </span>
-                <p className="mt-0.5 font-medium leading-relaxed text-[#111315]">
-                  {packet.visual_evidence}
-                </p>
+            <div className="border-l-[3px] border-l-[#004D9E] bg-[#EDF3FA] px-4 py-4 sm:px-6 lg:px-7">
+              <div className="text-folio-sm font-semibold text-[#004D9E]">
+                Gemini vision verification
               </div>
+              <p className="text-folio-body mt-1 max-w-[64ch] text-[#141926]">
+                {packet.visual_evidence}
+              </p>
             </div>
           )}
 
-          {/* SECTION 2: FILTERED LIVE NYC 311 STREET & ACCESSIBILITY AUDIT */}
+          {/* STRATUM 2: MONUMENTAL NYC 311 STREET LEDGER (Kelly 3px Ultramarine Bar + Stone Wash) */}
           {audit311 && audit311.status === 'error' ? (
             <div
               role="alert"
-              className="flex items-start gap-3 border border-[#9A5700] border-t-[4px] border-t-[#9A5700] bg-[#FEF7E6] p-4 text-xs text-[#7A4400]"
+              className="flex items-start gap-3 border-t-[3px] border-t-[#7E4500] bg-[#FBF3E4] px-4 py-5 text-[#7E4500] sm:px-6 lg:px-7"
             >
-              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#9A5700]" />
-              <div>
-                <div className="font-bold uppercase tracking-wide">
-                  NYC Open Data 311 Temporarily Unavailable
+              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#7E4500]" aria-hidden="true" />
+              <div className="min-w-0">
+                <div className="text-folio-body font-semibold text-[#7E4500]">
+                  NYC Open Data 311 temporarily unavailable
                 </div>
-                <p className="mt-1 leading-relaxed">{audit311.chronic_assessment}</p>
+                <p className="text-folio-sm mt-1 text-[#141926]">{audit311.chronic_assessment}</p>
               </div>
             </div>
           ) : (
             audit311 && (
-              <div className="border border-[#D5D2C9] border-t-[4px] border-t-[#111315] bg-[#F7F6F2] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-[#111315]">
-                    <History className="h-3.5 w-3.5 shrink-0 text-[#9A5700]" />
-                    <span>NYC Open Data 311 Street Audit</span>
-                    <code className="mono-code rounded-sm border border-[#D5D2C9] bg-white px-1.5 py-0.5 text-[10px] font-bold normal-case tracking-normal text-[#111315]">
-                      erm2-nwe9
-                    </code>
-                    <span className="mono-code text-[10px] font-medium normal-case text-[#42464D]">
-                      {radiusLabel} · {daysLabel} · Excl. Noise/Housing
-                    </span>
-                  </div>
+              <div className="border-t-[3px] border-t-[#141926] bg-[#EFECE3] px-4 py-5 sm:px-6 lg:px-7">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="text-folio-sm tabular-nums-strict font-medium text-[#3E485C]">
+                    NYC Open Data 311 (erm2-nwe9) · {radiusLabel} · {daysLabel} · Excludes noise
+                    and housing
+                  </span>
 
                   {audit311.chronic_issue_detected && (
-                    <span className="mono-code inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-sm bg-[#C81E1E] px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-white">
-                      <ShieldAlert className="h-3 w-3 shrink-0" />
-                      <span>Chronic · Unfixed Signal</span>
+                    <span className="text-folio-sm shrink-0 whitespace-nowrap font-semibold text-[#962B19]">
+                      Chronic unfixed pattern
                     </span>
                   )}
                 </div>
 
-                {/* Unambiguous 3-Column Street-Filtered KPI Grid */}
-                <div className="mt-3 grid grid-cols-3 divide-x divide-[#D5D2C9] border border-[#D5D2C9] bg-white">
-                  <div className="p-2.5 sm:p-3">
-                    <div className="mono-code text-2xl font-bold leading-none text-[#111315] sm:text-3xl">
+                {/* 3-Column Open Monumental KPI Ledger */}
+                <div className="mt-4 grid grid-cols-3 divide-x divide-[#D8D2C5] border-y border-[#D8D2C5] py-4">
+                  <div className="min-w-0 pr-3 sm:pr-4">
+                    <div className="text-folio-display tabular-nums-strict font-semibold text-[#141926]">
                       {relevantCount}
                     </div>
-                    <div className="mt-1.5 text-[11px] font-bold text-[#111315]">
-                      Matching 311 ({daysLabel})
+                    <div className="text-folio-sm mt-1.5 font-semibold text-[#141926]">
+                      Matching 311s
                     </div>
-                    <div className="mono-code mt-0.5 text-[10px] text-[#42464D]">
+                    <div className="text-folio-sm tabular-nums-strict mt-0.5 text-[#3E485C]">
                       {relevantOpen} open · {relevantClosedPct}% closed
                     </div>
                   </div>
 
-                  <div className="p-2.5 sm:p-3">
-                    <div className="mono-code text-2xl font-bold leading-none text-[#C81E1E] sm:text-3xl">
+                  <div className="min-w-0 px-3 sm:px-4">
+                    <div className="text-folio-display tabular-nums-strict font-semibold text-[#962B19]">
                       {relevantClosed}
                     </div>
-                    <div className="mt-1.5 text-[11px] font-bold text-[#111315]">
-                      Closed Street/Access
+                    <div className="text-folio-sm mt-1.5 font-semibold text-[#141926]">
+                      Closed street
                     </div>
-                    <div className="mono-code mt-0.5 text-[10px] text-[#42464D]">
+                    <div className="text-folio-sm tabular-nums-strict mt-0.5 text-[#3E485C]">
                       {noActionCount > 0
-                        ? `${noActionCount} no-action closed`
+                        ? `${noActionCount} no action`
                         : `Of ${relevantCount} matching`}
                     </div>
                   </div>
 
-                  <div className="p-2.5 sm:p-3">
-                    <div className="mono-code text-2xl font-bold leading-none text-[#0052A5] sm:text-3xl">
+                  <div className="min-w-0 pl-3 sm:pl-4">
+                    <div className="text-folio-display tabular-nums-strict font-semibold text-[#004D9E]">
                       {audit311.street_infrastructure_count}
                     </div>
-                    <div className="mt-1.5 text-[11px] font-bold text-[#111315]">
-                      All Street &amp; Access
+                    <div className="text-folio-sm mt-1.5 font-semibold text-[#141926]">
+                      All street &amp; access
                     </div>
-                    <div className="mono-code mt-0.5 text-[10px] text-[#42464D]">
+                    <div className="text-folio-sm tabular-nums-strict mt-0.5 text-[#3E485C]">
                       Of {audit311.total_complaints} total 311s
                     </div>
                   </div>
                 </div>
 
-                {/* Verified Municipal Jurisdiction Bar */}
-                <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                  <span className="mono-code inline-flex items-center gap-1 whitespace-nowrap rounded-sm border border-[#D5D2C9] bg-white px-2.5 py-1 text-[11px] font-bold text-[#111315]">
-                    <MapPin className="h-3 w-3 shrink-0 text-[#42464D]" />
-                    {audit311.borough}
-                  </span>
-                  <span className="mono-code inline-flex items-center gap-1 whitespace-nowrap rounded-sm border border-[#D5D2C9] bg-white px-2.5 py-1 text-[11px] font-bold text-[#111315]">
-                    <Building2 className="h-3 w-3 shrink-0 text-[#42464D]" />
-                    CB: {audit311.community_board}
-                  </span>
-                  <span className="mono-code inline-flex items-center whitespace-nowrap rounded-sm bg-[#0052A5] px-2.5 py-1 text-[11px] font-bold text-white">
-                    {audit311.council_district}
-                  </span>
-                </div>
+                {/* Single Typographic Jurisdiction Colophon */}
+                <p className="text-folio-sm tabular-nums-strict mt-3.5 font-semibold text-[#141926]">
+                  {audit311.borough} · Community Board {audit311.community_board} ·{' '}
+                  {audit311.council_district}
+                </p>
 
-                <p className="mt-2.5 text-xs leading-relaxed text-[#42464D]">
+                <p className="text-folio-sm mt-2 max-w-[64ch] text-[#3E485C]">
                   {audit311.chronic_assessment}
                 </p>
 
                 {/* Progressive Disclosure: Verifiable Street/Accessibility 311 Tickets */}
                 {audit311.recent_samples.length > 0 && (
-                  <div className="mt-3 border-t border-[#D5D2C9] pt-3">
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <span className="mono-code text-[10px] font-bold uppercase tracking-[0.1em] text-[#42464D]">
-                        Verified Street &amp; Accessibility Tickets ({Math.min(5, audit311.recent_samples.length)})
-                      </span>
+                  <div className="mt-5 border-t border-[#D8D2C5] pt-4">
+                    <div className="text-folio-sm tabular-nums-strict mb-2 font-semibold text-[#141926]">
+                      Verified street and accessibility tickets (
+                      {Math.min(5, audit311.recent_samples.length)})
                     </div>
 
-                    <div className="divide-y divide-[#E4E1D8] border border-[#D5D2C9] bg-white">
-                      {displayedSamples.map((row) => (
-                        <div key={row.unique_key} className="space-y-1 px-3 py-2.5 text-xs">
-                          <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div className="min-w-0 flex-1">
-                              <div className="leading-snug">
-                                <span className="font-bold text-[#111315]">{row.complaint_type}</span>
+                    <div className="divide-y divide-[#D8D2C5] border-t border-[#D8D2C5]">
+                      {displayedSamples.map((row) => {
+                        const isClosed = (row.status || '').toLowerCase() === 'closed';
+                        const statusSummary = row.closed_no_action
+                          ? `Closed, no action${row.agency ? ` · ${row.agency}` : ''}`
+                          : `${row.status}${row.agency ? ` · ${row.agency}` : ''}`;
+
+                        return (
+                          <div key={row.unique_key} className="space-y-1.5 py-3">
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                              <div className="text-folio-sm min-w-0 flex-1 text-[#141926]">
+                                <span className="font-semibold">{row.complaint_type}</span>
                                 {row.descriptor && (
-                                  <span className="text-[#42464D]"> · {row.descriptor}</span>
+                                  <span className="text-[#3E485C]"> · {row.descriptor}</span>
                                 )}
                               </div>
-                              <div className="mono-code mt-0.5 text-[10px] text-[#42464D]">
-                                #{row.unique_key} · Filed {(row.created_date || '').slice(0, 10)}
-                                {row.closed_date ? ` → Closed ${row.closed_date.slice(0, 10)}` : ''} ·{' '}
-                                {row.address}
-                              </div>
-                            </div>
 
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              {row.closed_no_action && (
-                                <span className="mono-code whitespace-nowrap rounded-sm bg-[#C81E1E] px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
-                                  No Action
-                                </span>
-                              )}
                               <span
-                                className={`mono-code shrink-0 whitespace-nowrap rounded-sm px-2 py-0.5 text-[10px] font-bold uppercase ${
-                                  (row.status || '').toLowerCase() === 'closed'
-                                    ? 'bg-[#FDF0F0] text-[#9B1616]'
-                                    : 'bg-[#FEF7E6] text-[#7A4400]'
+                                className={`text-folio-sm shrink-0 whitespace-nowrap font-semibold ${
+                                  row.closed_no_action || isClosed
+                                    ? 'text-[#962B19]'
+                                    : 'text-[#7E4500]'
                                 }`}
                               >
-                                {row.status}
-                                {row.agency ? ` (${row.agency})` : ''}
+                                {statusSummary}
                               </span>
                             </div>
-                          </div>
 
-                          {row.resolution_description && (
-                            <p className="border-l-2 border-[#D5D2C9] pl-2 text-[11px] leading-relaxed text-[#42464D]">
-                              {row.resolution_description}
-                            </p>
-                          )}
-                        </div>
-                      ))}
+                            <div className="text-folio-sm tabular-nums-strict text-[#3E485C]">
+                              #{row.unique_key} · Filed {(row.created_date || '').slice(0, 10)}
+                              {row.closed_date ? ` → Closed ${row.closed_date.slice(0, 10)}` : ''}{' '}
+                              · {row.address}
+                            </div>
+
+                            {row.resolution_description && (
+                              <p className="text-folio-sm border-l-2 border-[#D8D2C5] pl-3 text-[#3E485C]">
+                                {row.resolution_description}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
 
                     {audit311.recent_samples.length > 2 && (
@@ -643,19 +613,19 @@ export function BriefCard({ artifacts }: BriefCardProps) {
                         type="button"
                         aria-expanded={showAllTickets}
                         onClick={() => setShowAllTickets((prev) => !prev)}
-                        className="mono-code mt-2 inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-sm border border-[#D5D2C9] bg-white px-3 text-[11px] font-bold uppercase tracking-wider text-[#111315] transition-colors hover:border-[#111315] hover:bg-[#ECEAE2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0052A5]"
+                        className="text-folio-sm mt-3 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[2px] border border-[#7A766C] bg-[#FCFBF7] px-4 font-semibold text-[#141926] transition-[background-color,border-color] duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-[#141926] hover:bg-[#FCFBF7]/75 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#004D9E]"
                       >
                         {showAllTickets ? (
                           <>
-                            <ChevronUp className="h-4 w-4 shrink-0" />
-                            <span>Show Fewer 311 Tickets</span>
+                            <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span>Show fewer 311 tickets</span>
                           </>
                         ) : (
                           <>
-                            <ChevronDown className="h-4 w-4 shrink-0" />
+                            <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
                             <span>
-                              Show All {Math.min(5, audit311.recent_samples.length)} Verified Street
-                              Tickets
+                              Show all {Math.min(5, audit311.recent_samples.length)} verified
+                              street tickets
                             </span>
                           </>
                         )}
@@ -667,60 +637,59 @@ export function BriefCard({ artifacts }: BriefCardProps) {
             )
           )}
 
-          {/* SECTION 3: 311 INTAKE PACKET & ESCALATION BRIEF */}
+          {/* STRATUM 3: 311 INTAKE PACKET & FORMAL MEMORANDUM (Kelly 3px Cobalt Bar on Folio Paper) */}
           {packet && brief && (
-            <div className="space-y-4 border border-[#0052A5]/40 border-t-[4px] border-t-[#0052A5] bg-white p-4">
+            <div className="space-y-5 border-t-[3px] border-t-[#004D9E] bg-[#FCFBF7] px-4 py-5 sm:px-6 lg:px-7">
               <div>
-                <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-[#0052A5]">
-                  <FileText className="h-3.5 w-3.5 shrink-0" />
-                  <span>Verified 311 Packet &amp; Civic Escalation Brief</span>
-                </div>
-                <h3 className="mt-1 text-base font-bold text-[#111315]">
+                <span className="text-folio-sm font-semibold text-[#004D9E]">
+                  Verified 311 packet and civic escalation brief
+                </span>
+                <h3 className="text-folio-heading mt-1 text-[#141926]">
                   {packet.suggested_311_category} — {packet.suggested_311_descriptor}
                 </h3>
-                <p className="mono-code mt-0.5 text-[11px] font-medium text-[#42464D]">
+                <p className="text-folio-sm mt-1 text-[#3E485C]">
                   Agency: {packet.target_agency} · {brief.escalation_level}
                 </p>
               </div>
 
-              {/* Action Bar — All >= 44px outdoor touch targets */}
+              {/* Action Ribbon — >= 44px outdoor touch targets */}
               <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap">
                 <button
-                  id="copy-packet-btn"
+                  id="copy-brief-btn"
                   type="button"
-                  onClick={handleCopyPacket}
-                  aria-label="Copy 311 Intake Packet to clipboard"
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-sm border border-[#111315] bg-white px-3.5 text-xs font-bold text-[#111315] transition-colors hover:bg-[#F0EFEA] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0052A5]"
+                  onClick={handleCopyBrief}
+                  aria-label="Copy formal escalation brief to clipboard"
+                  className="text-folio-sm inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-[2px] bg-[#141926] px-4 font-semibold text-[#FCFBF7] transition-[background-color] duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#2A364E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#004D9E]"
                 >
-                  {copiedPacket ? (
+                  {copiedBrief ? (
                     <>
-                      <Check className="h-4 w-4 shrink-0 text-[#007A3D]" />
-                      <span>Copied 311 Packet</span>
+                      <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>Copied escalation brief</span>
                     </>
                   ) : (
                     <>
-                      <Copy className="h-4 w-4 shrink-0" />
-                      <span>Copy 311 Packet</span>
+                      <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>Copy escalation brief</span>
                     </>
                   )}
                 </button>
 
                 <button
-                  id="copy-brief-btn"
+                  id="copy-packet-btn"
                   type="button"
-                  onClick={handleCopyBrief}
-                  aria-label="Copy Formal Escalation Brief to clipboard"
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-sm border border-[#111315] bg-[#111315] px-3.5 text-xs font-bold text-white transition-colors hover:bg-[#2A2E33] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0052A5]"
+                  onClick={handleCopyPacket}
+                  aria-label="Copy 311 intake packet to clipboard"
+                  className="text-folio-sm inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-[2px] border border-[#7A766C] bg-[#FCFBF7] px-4 font-semibold text-[#141926] transition-[background-color,border-color] duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-[#141926] hover:bg-[#EFECE3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#004D9E]"
                 >
-                  {copiedBrief ? (
+                  {copiedPacket ? (
                     <>
-                      <Check className="h-4 w-4 shrink-0 text-[#4ADE80]" />
-                      <span>Copied Escalation Brief</span>
+                      <Check className="h-4 w-4 shrink-0 text-[#006633]" aria-hidden="true" />
+                      <span>Copied 311 packet</span>
                     </>
                   ) : (
                     <>
-                      <Copy className="h-4 w-4 shrink-0" />
-                      <span>Copy Escalation Brief</span>
+                      <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>Copy 311 packet</span>
                     </>
                   )}
                 </button>
@@ -729,10 +698,10 @@ export function BriefCard({ artifacts }: BriefCardProps) {
                   <a
                     id="draft-email-btn"
                     href={brief.mailto_url}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-sm border border-[#0052A5] bg-[#EBF3FB] px-3.5 text-xs font-bold text-[#0052A5] transition-colors hover:bg-[#D8E8F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0052A5]"
+                    className="text-folio-sm inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-[2px] border border-[#004D9E] bg-[#EDF3FA] px-4 font-semibold text-[#004D9E] transition-[background-color] duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#DCE9F7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#004D9E]"
                   >
-                    <Mail className="h-3.5 w-3.5 shrink-0" />
-                    <span>Draft Email</span>
+                    <Mail className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Draft email</span>
                   </a>
                 )}
 
@@ -740,25 +709,28 @@ export function BriefCard({ artifacts }: BriefCardProps) {
                   href={packet.nyc_311_portal_url}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-sm bg-[#0052A5] px-3.5 text-xs font-bold text-white transition-colors hover:bg-[#003F80] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0052A5]"
+                  className="text-folio-sm inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-[2px] bg-[#004D9E] px-4 font-semibold text-[#FCFBF7] transition-[background-color] duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[#003C7A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#004D9E]"
                 >
-                  <span>NYC 311 Portal</span>
-                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                  <span>NYC 311 portal</span>
+                  <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </a>
               </div>
 
               {/* Ready-to-File 311 Checklist */}
               {packet.filing_checklist.length > 0 && (
-                <div className="border-t border-[#D5D2C9] pt-3">
-                  <div className="mono-code mb-2 text-[10px] font-bold uppercase tracking-[0.1em] text-[#42464D]">
-                    Ready-to-File 311 Intake Checklist
+                <div className="border-t border-[#D8D2C5] pt-4">
+                  <div className="text-folio-sm mb-2.5 font-semibold text-[#141926]">
+                    Ready-to-file 311 intake checklist
                   </div>
-                  <ul className="space-y-1.5">
+                  <ul className="max-w-[64ch] space-y-2">
                     {packet.filing_checklist.map((item, idx) => (
-                      <li key={idx} className="flex items-start gap-2 text-xs leading-relaxed text-[#111315]">
+                      <li
+                        key={idx}
+                        className="text-folio-body flex items-start gap-2.5 text-[#141926]"
+                      >
                         <span
                           aria-hidden="true"
-                          className="mt-1.5 h-1.5 w-1.5 shrink-0 bg-[#0052A5]"
+                          className="mt-2.5 h-1.5 w-1.5 shrink-0 bg-[#004D9E]"
                         />
                         <span>{item}</span>
                       </li>
@@ -767,30 +739,33 @@ export function BriefCard({ artifacts }: BriefCardProps) {
                 </div>
               )}
 
-              {/* Municipal Escalation Routing Table — >= 44px directory links with focus rings */}
-              <div className="grid grid-cols-1 divide-y divide-[#D5D2C9] border border-[#D5D2C9] bg-[#F7F6F2] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+              {/* Municipal Escalation Routing Table — open 1px hairline columns */}
+              <div className="grid grid-cols-1 divide-y divide-[#D8D2C5] border-y border-[#D8D2C5] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
                 {brief.recipients.map((rec, idx) => (
-                  <div key={idx} className="flex flex-col justify-between p-2.5 text-xs">
+                  <div
+                    key={idx}
+                    className="flex min-w-0 flex-col justify-between py-3.5 sm:px-4 sm:first:pl-0 sm:last:pr-0"
+                  >
                     <div>
-                      <div className="font-bold leading-snug text-[#111315]">{rec.office}</div>
-                      <div className="mt-0.5 text-[11px] leading-snug text-[#42464D]">{rec.role}</div>
+                      <div className="text-folio-sm font-semibold text-[#141926]">{rec.office}</div>
+                      <div className="text-folio-sm mt-0.5 text-[#3E485C]">{rec.role}</div>
                     </div>
                     {rec.contact_url && (
                       <a
                         href={rec.contact_url}
                         target="_blank"
                         rel="noreferrer"
-                        className="mono-code mt-2 inline-flex min-h-[44px] items-center gap-1 rounded-sm px-1 text-[11px] font-bold text-[#0052A5] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0052A5]"
+                        className="text-folio-sm mt-2 inline-flex min-h-[44px] items-center gap-1.5 font-semibold text-[#004D9E] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#004D9E]"
                       >
-                        <span>Office Directory</span>
-                        <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                        <span>Office directory</span>
+                        <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />
                       </a>
                     )}
                   </div>
                 ))}
               </div>
 
-              {/* Formatted Municipal Escalation Memorandum */}
+              {/* Formal Municipal Escalation Memorandum — Direct on Folio Paper */}
               <FormattedEscalationLetter
                 markdown={brief.formal_letter_markdown}
                 expanded={letterExpanded}

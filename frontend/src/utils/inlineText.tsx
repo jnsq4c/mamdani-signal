@@ -11,24 +11,24 @@ export function renderInlineTokens(text: string): ReactNode[] {
   return parts.map((part, index) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
-        <strong key={index} className="font-bold text-[#111315]">
+        <strong key={index} className="font-semibold text-[#141926]">
           {part.slice(2, -2)}
         </strong>
       );
     }
     if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
       return (
-        <code
+        <span
           key={index}
-          className="mono-code rounded-sm bg-[#F0EFEA] px-1 py-0.5 text-[11px] font-semibold normal-case tracking-normal text-[#111315]"
+          className="tabular-nums-strict bg-[#EFECE3] px-1.5 py-0.5 font-medium text-[#141926]"
         >
           {part.slice(1, -1)}
-        </code>
+        </span>
       );
     }
     if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
       return (
-        <em key={index} className="italic text-[#42464D]">
+        <em key={index} className="italic text-[#3E485C]">
           {part.slice(1, -1)}
         </em>
       );
