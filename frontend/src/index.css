@@ -1,0 +1,75 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Space Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #f5f3ee;
+  --color-surface: #ffffff;
+  --color-surface-muted: #edeae2;
+  --color-ink: #14171a;
+  --color-ink-muted: #4a5560;
+  --color-rule: #dbd6cb;
+
+  --color-signal-red: #d63b24;
+  --color-signal-amber: #d98200;
+  --color-signal-green: #147a53;
+  --color-signal-blue: #004ea8;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+}
+
+@keyframes orb-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes signal-ring {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.38);
+    opacity: 0;
+  }
+}
+
+.animate-orb-breathe {
+  animation: orb-breathe 2.6s ease-in-out infinite;
+}
+
+.animate-signal-ring {
+  animation: signal-ring 1.7s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.civic-card {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-rule);
+  box-shadow: 0 1px 2px rgba(20, 23, 26, 0.04), 0 8px 24px -16px rgba(20, 23, 26, 0.12);
+}
+
+.mono-code {
+  font-family: var(--font-mono);
+}
